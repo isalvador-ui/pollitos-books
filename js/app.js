@@ -41,7 +41,7 @@ async function init() {
     navigator.serviceWorker.register('sw.js').then(reg => {
       reg.addEventListener('updatefound', () => {
         const nw = reg.installing;
-        nw?.addEventListener('statechange', () => { if (nw.state === 'installed' && navigator.serviceWorker.controller) toast('Nueva versión instalada. Cierra y abre la app para usarla.', 4000); });
+        nw?.addEventListener('statechange', () => { if (nw.state === 'installed' && navigator.serviceWorker.controller) location.reload(); });
       });
     }).catch(() => {});
   }

@@ -3,7 +3,7 @@ import { db } from './db.js';
 import { $, $$, sheet, toast, busy, confirmSheet, fmtBytes, fmtDate, esc } from './ui.js';
 import { state, loadLibrary } from './library.js';
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.0.2';
 let onChange = () => {};
 export function setBackupHook(fn) { onChange = fn; }
 
