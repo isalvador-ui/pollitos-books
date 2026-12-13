@@ -1,5 +1,5 @@
 // Funcionamiento sin conexión: guarda la app en caché del dispositivo.
-const VERSION = 'pb-1.0.0';
+const VERSION = 'pb-1.0.1';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/db.js', 'js/ui.js', 'js/library.js', 'js/reader.js', 'js/backup.js',

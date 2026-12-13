@@ -328,9 +328,9 @@ export function renderLibrary(el) {
   $$('[data-import]', el).forEach(b => b.onclick = () => document.getElementById('file-import').click());
   el.querySelector('[data-lib-more]').onclick = () => {
     const sh = sheet(`<button class="close-x" data-close>×</button><h3>Biblioteca</h3>
-      <div class="group"><button class="item" data-x="import">Añadir libros (EPUB o PDF)…</button><button class="item" data-x="coll">Gestionar colecciones…</button></div>
+      <div class="group"><button class="item" data-x="import">Añadir un libro…</button><button class="item" data-x="multi">Añadir varios libros a la vez…</button><button class="item" data-x="coll">Gestionar colecciones…</button></div>
       <div class="group"><button class="item" data-x="settings">Copias de seguridad y ajustes…</button></div>`);
-    $$('[data-x]', sh.el).forEach(b => b.onclick = () => { sh.close(); const x = b.dataset.x; if (x === 'import') document.getElementById('file-import').click(); if (x === 'coll') manageCollections(); if (x === 'settings') hooks.settings(); });
+    $$('[data-x]', sh.el).forEach(b => b.onclick = () => { sh.close(); const x = b.dataset.x; if (x === 'import') document.getElementById('file-import').click(); if (x === 'multi') document.getElementById('file-import-multi').click(); if (x === 'coll') manageCollections(); if (x === 'settings') hooks.settings(); });
   };
 }
 
