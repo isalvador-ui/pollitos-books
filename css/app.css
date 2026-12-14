@@ -68,7 +68,7 @@ h2.section .count { font-size: 15px; font-weight: 400; color: var(--text2); }
 @media (max-width: 600px) { .grid { grid-template-columns: repeat(auto-fill, minmax(105px, 1fr)); gap: 26px 16px; } }
 .book { display: flex; flex-direction: column; min-width: 0; }
 .cover-btn { display: block; width: 100%; position: relative; }
-.cover { width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 4px; box-shadow: var(--shadow); display: block; background: var(--bg2); }
+.cover { width: 100%; height: auto; max-height: 360px; object-fit: contain; object-position: bottom; border-radius: 4px; box-shadow: var(--shadow); display: block; }
 .cover.natural { aspect-ratio: auto; height: auto; max-height: 340px; object-fit: contain; }
 .gen-cover { width: 100%; aspect-ratio: 2/3; border-radius: 4px; box-shadow: var(--shadow); display: flex; flex-direction: column; justify-content: space-between; padding: 14% 10%; color: #fff; text-align: center; overflow: hidden; }
 .gen-cover .t { font-family: "Iowan Old Style", Georgia, serif; font-size: clamp(13px, 1.6vw, 19px); font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
@@ -167,7 +167,7 @@ textarea.field { min-height: 120px; resize: vertical; }
 #reader .stage.pad-s { left: 4%; right: 4%; } #reader .stage.pad-m { left: 7%; right: 7%; } #reader .stage.pad-l { left: 12%; right: 12%; }
 #reader #viewer { width: 100%; height: 100%; }
 #reader .tapzone { position: absolute; top: 0; bottom: 0; z-index: 2; }
-#reader .r-top { position: absolute; top: 0; left: 0; right: 0; padding: calc(var(--safe-top) + 6px) 14px 6px; display: flex; align-items: center; gap: 8px; z-index: 5; transition: opacity .2s; }
+#reader .r-top { position: absolute; top: 0; left: 0; right: 0; padding: calc(var(--safe-top) + 6px) 14px 6px; display: flex; align-items: center; gap: 8px; z-index: 5; transition: opacity .2s; background: var(--r-bg); }
 #reader .r-top .title { flex: 1; text-align: center; font-size: 13px; font-weight: 600; color: var(--r-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #reader .r-btn { width: 38px; height: 38px; border-radius: 19px; display: inline-flex; align-items: center; justify-content: center; color: var(--r-fg); }
 #reader .r-btn svg { width: 22px; height: 22px; }
@@ -181,8 +181,21 @@ textarea.field { min-height: 120px; resize: vertical; }
 #reader .bm-flag { position: absolute; top: 0; right: 28px; width: 18px; height: 34px; color: var(--red); z-index: 3; pointer-events: none; }
 #reader.chrome-hidden .bm-flag { top: calc(var(--safe-top)); }
 #reader .pdf-stage { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-#reader .pdf-stage canvas { max-width: 100%; max-height: 100%; box-shadow: 0 1px 8px rgba(0,0,0,.18); }
-#reader.theme-dark .pdf-stage canvas { filter: invert(.9) hue-rotate(180deg); }
+#reader .pdf-page { position: relative; flex: none; }
+#reader .pdf-page canvas { position: absolute; inset: 0; display: block; }
+#reader .pdf-hl { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+#reader .pdf-mark { position: absolute; background: var(--c); opacity: .42; mix-blend-mode: multiply; border-radius: 2px; }
+#reader .pdf-ul { position: absolute; border-bottom: 2.5px solid var(--c); }
+#reader .pdf-place { position: absolute; background: #ff9500; opacity: .5; mix-blend-mode: multiply; border-radius: 3px; box-shadow: 0 0 0 2px rgba(255,149,0,.6); }
+#reader .pdf-pin { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #ff9500; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+#reader .flash { animation: flash 1.2s ease 2; }
+@keyframes flash { 50% { transform: scale(1.25); opacity: 1; } }
+#reader .textLayer { position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; transform-origin: 0 0; z-index: 2; -webkit-text-size-adjust: none; text-size-adjust: none;
+  -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+#reader .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+#reader .textLayer span.markedContent { top: 0; height: 0; }
+#reader .textLayer ::selection { background: rgba(0, 122, 255, .3); }
+#reader .textLayer br::selection { background: transparent; }
 
 /* Menú de selección */
 .sel-menu { position: fixed; z-index: 120; background: var(--sheet); color: var(--text); border-radius: 22px; box-shadow: 0 6px 30px rgba(0,0,0,.3); padding: 6px 8px; display: flex; gap: 6px; align-items: center; pointer-events: auto; animation: fade .15s; }

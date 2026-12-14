@@ -16,6 +16,11 @@ export const STATUS_LABEL = { unread: 'Sin leer', reading: 'A medias', finished:
 /* ---------- Carga ---------- */
 export async function loadLibrary() {
   state.books = await db.all('books');
+  // Títulos sacados del nombre del archivo: limpiarlos (libros importados con la versión 1.0.0)
+  for (const b of state.books) {
+    const raw = (b.fileName || '').replace(/\.(epub|pdf)$/i, '');
+    if (raw && (b.title === raw || b.title === raw.replace(/[_]+/g, ' '))) { b.title = cleanName(b.fileName); await db.put('books', b); }
+  }
   state.collections = (await db.all('collections')).sort((a, b) => a.createdAt - b.createdAt);
   const covers = await db.all('covers');
   for (const c of covers) setCoverUrl(c.id, c.blob);
@@ -104,6 +109,14 @@ async function readPdfMeta(buf) {
   return { title, author, cover, pages };
 }
 
+// Título a partir del nombre del archivo: quita códigos y guiones
+function cleanName(name) {
+  let t = name.replace(/\.(epub|pdf)$/i, '').replace(/[_-]+/g, ' ')
+    .replace(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8,}\b.*$/i, '')
+    .replace(/\s+/g, ' ').trim();
+  return t ? t[0].toUpperCase() + t.slice(1) : name;
+}
+
 export async function importFiles(files) {
   if (!files.length) return;
   const b = busy('Importando…');
@@ -126,7 +139,7 @@ export async function importFiles(files) {
       const isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
       const meta = isPdf ? await readPdfMeta(buf) : await readEpubMeta(buf);
       const id = uid();
-      const fallbackTitle = file.name.replace(/\.(epub|pdf)$/i, '').replace(/[_]+/g, ' ');
+      const fallbackTitle = cleanName(file.name);
       const book = {
         id, hash, type: isPdf ? 'pdf' : 'epub', fileName: file.name, size: file.size,
         title: (meta.title || fallbackTitle).trim(), author: (meta.author || '').trim(), language: meta.language || '',

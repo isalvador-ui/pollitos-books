@@ -1,7 +1,7 @@
 // Funcionamiento sin conexión.
 // Código de la app: primero la red (para recibir actualizaciones al momento) y, sin conexión, la copia guardada.
 // Librerías e iconos: primero la copia guardada (no cambian).
-const VERSION = 'pb-1.0.2';
+const VERSION = 'pb-1.1.0';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/db.js', 'js/ui.js', 'js/library.js', 'js/reader.js', 'js/backup.js',

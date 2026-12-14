@@ -62,6 +62,7 @@ export async function openReader(bookId, onClose) {
       <button class="r-btn" data-x="close" aria-label="Cerrar">${icons.close}</button>
       <button class="r-btn" data-x="toc" aria-label="Contenido">${icons.list}</button>
       <div class="title">${esc(book.title)}</div>
+      <button class="r-btn" data-x="place" aria-label="Dónde lo dejé">${icons.pin}</button>
       <button class="r-btn" data-x="tts" aria-label="Leer en voz alta">${icons.speaker}</button>
       <button class="r-btn" data-x="search" aria-label="Buscar">${icons.search}</button>
       <button class="r-btn" data-x="aa" aria-label="Apariencia">${icons.aa}</button>
@@ -85,6 +86,8 @@ export async function openReader(bookId, onClose) {
   root.addEventListener('click', e => {
     if (!R || e.target.closest('.r-top, .r-scrub')) return;
     if (selMenu) { hideSelMenu(); return; }
+    if (R.engine?.onTap?.(e.clientX, e.clientY)) return;
+    if (R.placing) { toast('Toca sobre una palabra del texto'); return; }
     handleTapX(e.clientX);
   });
   const scrub = $('.r-scrub input', root);
@@ -100,6 +103,8 @@ export async function openReader(bookId, onClose) {
   b.close();
   if (book.type === 'pdf') { $('[data-x="aa"]', root).hidden = false; }
   setChromeHidden(true);
+  const place = R.annos.find(a => a.type === 'place');
+  if (place) { R.engine.drawPlace(place); updatePlaceBtn(); if (place.cfi !== R.engine.position().cfi || book.type === 'pdf') { await R.engine.goTo(place.cfi); R.engine.flashPlace?.(place); } }
   R.timer = setInterval(tick, TICK_MS);
   document.addEventListener('visibilitychange', onVis);
   document.addEventListener('keydown', onKey);
@@ -202,6 +207,7 @@ async function act(x) {
   if (x === 'search') return searchSheet();
   if (x === 'bm') return toggleBookmark();
   if (x === 'tts') return R.tts ? stopTts() : startTts();
+  if (x === 'place') return placeMenu();
 }
 
 async function atEndPrompt() {
@@ -235,6 +241,40 @@ async function toggleBookmark() {
   updateBookmarkFlag();
 }
 
+/* ---------- «Dónde lo dejé»: marca de página y palabra ---------- */
+function getPlace() { return R?.annos.find(a => a.type === 'place') || null; }
+function updatePlaceBtn() { const b = R && $('[data-x="place"]', R.root); if (b) b.classList.toggle('on', !!getPlace() || !!R.placing); }
+function startPlacing() {
+  R.placing = true; updatePlaceBtn(); setChromeHidden(true);
+  toast('Toca la palabra donde lo dejas', 3000);
+}
+export async function setPlace(info) {
+  if (!R || !info) return;
+  R.placing = false;
+  const old = getPlace();
+  if (old) { R.engine.undrawPlace(old); await db.del('annotations', old.id); R.annos = R.annos.filter(a => a !== old); R.engine.refresh?.(); }
+  const pos = R.engine.position();
+  const a = { id: uid(), bookId: R.book.id, type: 'place', cfi: info.cfi, text: info.text || '', rects: info.rects || null, point: info.point || null, label: pos.label, frac: pos.frac, createdAt: Date.now() };
+  await db.put('annotations', a); R.annos.push(a);
+  R.engine.drawPlace(a); updatePlaceBtn();
+  toast(a.text ? `Marcado: «${a.text}»` : 'Sitio marcado');
+}
+function placeMenu() {
+  if (R.placing) { R.placing = false; updatePlaceBtn(); toast('Cancelado'); return; }
+  const p = getPlace();
+  if (!p) { startPlacing(); return; }
+  const s = sheet(`<button class="close-x" data-close>×</button><h3>Dónde lo dejé</h3>
+    <div class="sub">${esc(p.label || '')}${p.text ? ` · «${esc(p.text)}»` : ''} · ${new Date(p.createdAt).toLocaleDateString('es-ES')}</div>
+    <div class="group"><button class="item accent" data-p="go">Ir a donde lo dejé</button><button class="item" data-p="new">Marcar otra palabra</button></div>
+    <div class="group"><button class="item danger" data-p="del">Quitar la marca</button></div>`);
+  $$('[data-p]', s.el).forEach(b => b.onclick = async () => {
+    s.close();
+    if (b.dataset.p === 'go') { await R.engine.goTo(p.cfi); R.engine.flashPlace?.(p); setChromeHidden(true); }
+    if (b.dataset.p === 'new') startPlacing();
+    if (b.dataset.p === 'del') { R.engine.undrawPlace(p); await db.del('annotations', p.id); R.annos = R.annos.filter(a => a !== p); R.engine.refresh?.(); updatePlaceBtn(); toast('Marca quitada'); }
+  });
+}
+
 /* ---------- Panel: contenido, marcadores, notas ---------- */
 async function panel(tab = 'toc') {
   const toc = await R.engine.toc();
@@ -244,8 +284,8 @@ async function panel(tab = 'toc') {
   const flat = []; const walk = (items, lvl) => items.forEach(it => { flat.push({ ...it, lvl }); if (it.sub?.length) walk(it.sub, Math.min(lvl + 1, 2)); }); walk(toc, 0);
   const body = {
     toc: flat.length ? `<div class="toc">${flat.map((t, i) => `<button class="toc-item lvl${t.lvl} ${t.label.trim() === curLabel ? 'current-ch' : ''}" data-toc="${i}"><span>${esc(t.label.trim())}</span></button>`).join('')}</div>` : '<p class="subtle">Este libro no tiene índice.</p>',
-    bm: bms.length ? bms.map(b => `<button class="anno" data-go="${esc(b.cfi)}"><div class="bar" style="background:var(--red)"></div><div><div class="q">${esc(b.label || 'Marcador')}</div><div class="d">${Math.round((b.frac || 0) * 100)} % · ${new Date(b.createdAt).toLocaleDateString('es-ES')}</div></div></button>`).join('') : '<p class="subtle">Pulsa el icono de marcador para guardar una página.</p>',
-    notes: hls.length ? hls.map(a => `<button class="anno" data-go="${esc(a.cfi)}"><div class="bar" style="background:${HL_COLORS[a.color] || HL_COLORS.yellow}"></div><div><div class="q">${esc(a.text)}</div>${a.note ? `<div class="n">📝 ${esc(a.note)}</div>` : ''}<div class="d">${new Date(a.createdAt).toLocaleDateString('es-ES')}</div></div></button>`).join('') + `<div class="actions"><button class="btn-secondary" data-export>Exportar subrayados y notas</button></div>` : `<p class="subtle">${R.engine.supportsHighlights ? 'Selecciona texto para subrayarlo o añadir una nota.' : 'Los subrayados no están disponibles en PDF.'}</p>`,
+    bm: (getPlace() ? `<button class="anno" data-go="${esc(getPlace().cfi)}"><div class="bar" style="background:var(--accent)"></div><div><div class="q"><b>Dónde lo dejé</b>${getPlace().text ? ` · «${esc(getPlace().text)}»` : ''}</div><div class="d">${esc(getPlace().label || '')} · ${new Date(getPlace().createdAt).toLocaleDateString('es-ES')}</div></div></button>` : '') + (bms.length ? bms.map(b => `<button class="anno" data-go="${esc(b.cfi)}"><div class="bar" style="background:var(--red)"></div><div><div class="q">${esc(b.label || 'Marcador')}</div><div class="d">${Math.round((b.frac || 0) * 100)} % · ${new Date(b.createdAt).toLocaleDateString('es-ES')}</div></div></button>`).join('') : '<p class="subtle">Pulsa el icono de marcador para guardar una página.</p>'),
+    notes: hls.length ? hls.map(a => `<button class="anno" data-go="${esc(a.cfi)}"><div class="bar" style="background:${HL_COLORS[a.color] || HL_COLORS.yellow}"></div><div><div class="q">${esc(a.text)}</div>${a.note ? `<div class="n">📝 ${esc(a.note)}</div>` : ''}<div class="d">${new Date(a.createdAt).toLocaleDateString('es-ES')}</div></div></button>`).join('') + `<div class="actions"><button class="btn-secondary" data-export>Exportar subrayados y notas</button></div>` : `<p class="subtle">Mantén el dedo sobre el texto para seleccionarlo, subrayarlo o añadir una nota.${R.book.type === 'pdf' ? ' En PDF escaneados (fotos de páginas) no hay texto que seleccionar.' : ''}</p>`,
   };
   const s = sheet(`<button class="close-x" data-close>×</button><h3>${esc(R.book.title)}</h3>
     <div class="panel-tabs"><button data-t="toc">Contenido</button><button data-t="bm">Marcadores</button><button data-t="notes">Notas</button></div><div class="pbody"></div>`);
@@ -381,32 +421,50 @@ function showMenuAt(rect, html, bind) {
 }
 const dots = (cur, ul) => Object.entries(HL_COLORS).map(([k, c]) => `<button class="dot ${cur === k && !ul ? 'on' : ''}" data-c="${k}" style="background:${c}"></button>`).join('');
 
-function selectionMenu(cfi, text, rect, clear) {
-  showMenuAt(rect, `${dots()}<button class="u" data-ul>U</button><span class="sep"></span><button class="txt" data-note>Nota</button>`, m => {
-    $$('[data-c]', m).forEach(b => b.onclick = () => { addHighlight(cfi, text, b.dataset.c, false); clear(); hideSelMenu(); });
-    $('[data-ul]', m).onclick = () => { addHighlight(cfi, text, 'yellow', true); clear(); hideSelMenu(); };
+export function selectionMenu(cfi, text, rect, clear, extra = {}) {
+  showMenuAt(rect, `${dots()}<button class="u" data-ul>U</button><span class="sep"></span><button class="txt" data-note>Nota</button><button class="txt" data-here>Lo dejo aquí</button>`, m => {
+    $$('[data-c]', m).forEach(b => b.onclick = () => { addHighlight(cfi, text, b.dataset.c, false, extra); clear(); hideSelMenu(); });
+    $('[data-ul]', m).onclick = () => { addHighlight(cfi, text, 'yellow', true, extra); clear(); hideSelMenu(); };
+    $('[data-here]', m).onclick = () => { setPlace({ cfi, text: text.split(/\s+/).slice(0, 4).join(' '), rects: extra.rects }); clear(); hideSelMenu(); };
     $('[data-note]', m).onclick = async () => {
       hideSelMenu();
-      const a = await addHighlight(cfi, text, 'yellow', false); clear();
+      const a = await addHighlight(cfi, text, 'yellow', false, extra); clear();
       const n = await promptSheet('Nota', '', { multiline: true, placeholder: 'Escribe tu nota' });
       if (n !== null) { a.note = n.trim(); await db.put('annotations', a); }
     };
   });
 }
 
-function annoMenu(a, rect) {
+export function annoMenu(a, rect) {
   showMenuAt(rect, `${dots(a.color, a.underline)}<button class="u" data-ul style="${a.underline ? 'color:var(--accent)' : ''}">U</button><span class="sep"></span><button class="txt" data-note>${a.note ? 'Ver nota' : 'Nota'}</button><button class="txt danger" data-del>Borrar</button>`, m => {
     $$('[data-c]', m).forEach(b => b.onclick = async () => { R.engine.undraw(a); a.color = b.dataset.c; a.underline = false; await db.put('annotations', a); R.engine.draw(a); hideSelMenu(); });
     $('[data-ul]', m).onclick = async () => { R.engine.undraw(a); a.underline = !a.underline; await db.put('annotations', a); R.engine.draw(a); hideSelMenu(); };
     $('[data-note]', m).onclick = async () => { hideSelMenu(); const n = await promptSheet('Nota', a.note || '', { multiline: true }); if (n !== null) { a.note = n.trim(); await db.put('annotations', a); } };
-    $('[data-del]', m).onclick = async () => { R.engine.undraw(a); await db.del('annotations', a.id); R.annos = R.annos.filter(x => x.id !== a.id); hideSelMenu(); };
+    $('[data-del]', m).onclick = async () => { R.engine.undraw(a); await db.del('annotations', a.id); R.annos = R.annos.filter(x => x.id !== a.id); R.engine.refresh?.(); hideSelMenu(); };
   });
 }
 
-async function addHighlight(cfi, text, color, underline) {
-  const a = { id: uid(), bookId: R.book.id, type: 'highlight', cfi, text, color, underline, note: '', createdAt: Date.now() };
+async function addHighlight(cfi, text, color, underline, extra = {}) {
+  const a = { id: uid(), bookId: R.book.id, type: 'highlight', cfi, text, color, underline, note: '', createdAt: Date.now(), ...extra };
   await db.put('annotations', a); R.annos.push(a); R.engine.draw(a);
   return a;
+}
+
+/* Palabra bajo el dedo */
+function wordRangeAt(doc, x, y) {
+  let r = null;
+  if (doc.caretRangeFromPoint) r = doc.caretRangeFromPoint(x, y);
+  else if (doc.caretPositionFromPoint) { const p = doc.caretPositionFromPoint(x, y); if (p) { r = doc.createRange(); r.setStart(p.offsetNode, p.offset); } }
+  if (!r || r.startContainer.nodeType !== 3) return null;
+  const node = r.startContainer, txt = node.textContent;
+  const isW = c => c && /[\p{L}\p{N}'’-]/u.test(c);
+  let i = r.startOffset, j = i;
+  if (!isW(txt[i]) && isW(txt[i - 1])) i--, j--;
+  while (i > 0 && isW(txt[i - 1])) i--;
+  while (j < txt.length && isW(txt[j])) j++;
+  if (i === j) return null;
+  const w = doc.createRange(); w.setStart(node, i); w.setEnd(node, j);
+  return w;
 }
 
 /* =====================================================================
@@ -482,6 +540,14 @@ async function epubEngine(blob) {
       onManualTurn();
     });
     rendition.on('click', e => {
+      if (R?.placing) {
+        const doc = e.view.document;
+        const w = wordRangeAt(doc, e.clientX, e.clientY);
+        const contents = rendition.getContents().find(c => c.document === doc);
+        if (!w || !contents) { toast('Toca justo encima de una palabra'); return; }
+        setPlace({ cfi: contents.cfiFromRange(w), text: w.toString() });
+        return;
+      }
       if (e.target?.closest?.('a')) return;
       const sel = e.view?.getSelection?.();
       if (sel && !sel.isCollapsed) return;
@@ -509,7 +575,10 @@ async function epubEngine(blob) {
     });
     rendition.on('keydown', onKey);
     for (const a of R.annos) if (a.type === 'highlight') draw(a);
-    return rendition.display(target || undefined);
+    const pl = R.annos.find(a => a.type === 'place'); if (pl) drawPlace(pl);
+    return rendition.display(target || undefined).then(async () => {
+      if (target) { await new Promise(r => setTimeout(r, 200)); await rendition.display(target); }
+    });
   }
 
   function chapterLabel(href) {
@@ -535,6 +604,10 @@ async function epubEngine(blob) {
     } catch (e) { console.warn('No se pudo dibujar', e); }
   }
   function undraw(a) { try { rendition.annotations.remove(a.cfi, a.underline ? 'underline' : 'highlight'); } catch {} }
+  function drawPlace(a) {
+    try { rendition.annotations.highlight(a.cfi, { place: 1 }, () => placeMenu(), 'pb-place', { fill: '#ff9500', 'fill-opacity': 0.55, 'mix-blend-mode': 'multiply' }); } catch (e) { console.warn(e); }
+  }
+  function undrawPlace(a) { try { rendition.annotations.remove(a.cfi, 'highlight'); } catch {} }
 
   async function genLocations() {
     if (locationsReady || !R) return;
@@ -562,7 +635,11 @@ async function epubEngine(blob) {
     prev: () => rendition.prev(),
     atEnd: () => !!rendition.location?.atEnd,
     goTo: async (target, mark) => {
-      await rendition.display(target);
+      let t = target;
+      if (typeof t === 'string' && t.startsWith('epubcfi') && t.includes(',')) { try { const c = new CFI(t); c.collapse(true); t = c.toString(); } catch {} }
+      await rendition.display(t);
+      await new Promise(r => setTimeout(r, 200));
+      await rendition.display(t); // segunda vez: tras aplicar estilos el texto puede haberse movido
       if (mark && target.startsWith('epubcfi')) {
         if (R.searchMark) try { rendition.annotations.remove(R.searchMark, 'highlight'); } catch {}
         R.searchMark = target;
@@ -609,7 +686,7 @@ async function epubEngine(blob) {
       } catch (e) { console.warn(e); }
       return '';
     },
-    draw, undraw,
+    draw, undraw, drawPlace, undrawPlace,
     applySettings: async () => {
       rendition.themes.fontSize(S.size + '%');
       rendition.getContents().forEach(styleContents);
@@ -625,7 +702,7 @@ async function epubEngine(blob) {
 }
 
 /* =====================================================================
-   Motor PDF (pdf.js)
+   Motor PDF (pdf.js) con capa de texto seleccionable
    ===================================================================== */
 async function pdfEngine(blob) {
   const lib = await pdfjs();
@@ -633,22 +710,34 @@ async function pdfEngine(blob) {
   const n = doc.numPages;
   let page = Math.min(Math.max(parseInt(String(R.book.position || '').replace('page:', '')) || 1, 1), n);
   const viewer = $('#viewer', R.root);
-  viewer.innerHTML = '<div class="pdf-stage"><canvas></canvas></div>';
-  const canvas = $('canvas', viewer);
-  let renderTask = null, outline = null;
+  viewer.innerHTML = '<div class="pdf-stage"><div class="pdf-page"><canvas></canvas><div class="pdf-hl"></div><div class="textLayer"></div></div></div>';
+  const pageDiv = $('.pdf-page', viewer), canvas = $('canvas', viewer), hl = $('.pdf-hl', viewer), tl = $('.textLayer', viewer);
+  let renderTask = null, textLayer = null, outline = null, hasText = false, size = { w: 1, h: 1 };
 
   async function render() {
     const p = await doc.getPage(page);
     const box = viewer.getBoundingClientRect();
     const vp0 = p.getViewport({ scale: 1 });
     const scale = Math.min(box.width / vp0.width, box.height / vp0.height);
+    const vp = p.getViewport({ scale });
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    const vp = p.getViewport({ scale: scale * dpr });
-    canvas.width = vp.width; canvas.height = vp.height;
-    canvas.style.width = vp.width / dpr + 'px'; canvas.style.height = vp.height / dpr + 'px';
+    size = { w: vp.width, h: vp.height };
+    pageDiv.style.width = vp.width + 'px'; pageDiv.style.height = vp.height + 'px';
+    canvas.width = Math.floor(vp.width * dpr); canvas.height = Math.floor(vp.height * dpr);
+    canvas.style.width = vp.width + 'px'; canvas.style.height = vp.height + 'px';
     if (renderTask) try { renderTask.cancel(); } catch {}
-    renderTask = p.render({ canvasContext: canvas.getContext('2d'), viewport: vp });
+    renderTask = p.render({ canvasContext: canvas.getContext('2d'), viewport: p.getViewport({ scale: scale * dpr }) });
     try { await renderTask.promise; } catch {}
+    // Capa de texto (permite seleccionar y marcar palabras)
+    try { textLayer?.cancel(); } catch {}
+    tl.innerHTML = ''; tl.style.setProperty('--scale-factor', scale);
+    try {
+      const tc = await p.getTextContent();
+      hasText = tc.items.some(i => i.str && i.str.trim());
+      textLayer = new lib.TextLayer({ textContentSource: tc, container: tl, viewport: vp });
+      await textLayer.render();
+    } catch (e) { console.warn(e); hasText = false; }
+    drawPage();
     R.book.position = 'page:' + page;
     R.book.progress = n > 1 ? (page - 1) / (n - 1) : 1;
     R.book.pages = n;
@@ -657,15 +746,92 @@ async function pdfEngine(blob) {
     onManualTurn();
   }
 
-  // Toques y gestos
+  // Dibujo de subrayados y de la marca «dónde lo dejé» de la página actual
+  function drawPage() {
+    hl.innerHTML = '';
+    for (const a of R.annos) {
+      if (a.cfi !== 'page:' + page) continue;
+      if (a.type === 'highlight' && a.rects) for (const r of a.rects) {
+        const d = document.createElement('div');
+        d.className = a.underline ? 'pdf-ul' : 'pdf-mark';
+        d.style.cssText = `left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%;--c:${HL_COLORS[a.color] || HL_COLORS.yellow}`;
+        hl.appendChild(d);
+      }
+      if (a.type === 'place') {
+        if (a.rects) for (const r of a.rects) {
+          const d = document.createElement('div'); d.className = 'pdf-place';
+          d.style.cssText = `left:${r.x * 100}%;top:${r.y * 100}%;width:${r.w * 100}%;height:${r.h * 100}%`;
+          hl.appendChild(d);
+        } else if (a.point) {
+          const d = document.createElement('div'); d.className = 'pdf-pin';
+          d.style.cssText = `left:${a.point.x * 100}%;top:${a.point.y * 100}%`;
+          hl.appendChild(d);
+        }
+      }
+    }
+  }
+  function rectsOf(range) {
+    const pr = pageDiv.getBoundingClientRect();
+    return [...range.getClientRects()].filter(r => r.width > 1 && r.height > 1)
+      .map(r => ({ x: (r.left - pr.left) / pr.width, y: (r.top - pr.top) / pr.height, w: r.width / pr.width, h: r.height / pr.height }));
+  }
+  function hitAnno(x, y) {
+    const pr = pageDiv.getBoundingClientRect();
+    const px = (x - pr.left) / pr.width, py = (y - pr.top) / pr.height;
+    return R.annos.find(a => a.type === 'highlight' && a.cfi === 'page:' + page && (a.rects || []).some(r => px >= r.x && px <= r.x + r.w && py >= r.y - 0.005 && py <= r.y + r.h + 0.005));
+  }
+
+  // Selección de texto → menú de subrayado
+  let selT;
+  const onSel = () => {
+    clearTimeout(selT);
+    selT = setTimeout(() => {
+      if (!R) return;
+      const sel = document.getSelection();
+      if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+      const range = sel.getRangeAt(0);
+      if (!tl.contains(range.commonAncestorContainer)) return;
+      const text = sel.toString().replace(/\s+/g, ' ').trim();
+      if (!text) return;
+      touch();
+      const rects = rectsOf(range);
+      const rr = range.getBoundingClientRect();
+      selectionMenu('page:' + page, text, { left: rr.left, top: rr.top, bottom: rr.bottom, width: rr.width }, () => { sel.removeAllRanges(); drawPage(); }, { rects });
+    }, 350);
+  };
+  document.addEventListener('selectionchange', onSel);
+
+  // Toque: marcar sitio, abrir subrayado o pasar página
+  function onTap(x, y) {
+    touch();
+    if (R.placing) {
+      const pr = pageDiv.getBoundingClientRect();
+      if (x < pr.left || x > pr.right || y < pr.top || y > pr.bottom) { toast('Toca sobre la página'); return true; }
+      const w = hasText ? wordRangeAt(document, x, y) : null;
+      if (w && tl.contains(w.startContainer)) setPlace({ cfi: 'page:' + page, text: w.toString(), rects: rectsOf(w) }).then(drawPage);
+      else setPlace({ cfi: 'page:' + page, point: { x: (x - pr.left) / pr.width, y: (y - pr.top) / pr.height } }).then(drawPage);
+      return true;
+    }
+    const sel = document.getSelection();
+    if (sel && !sel.isCollapsed) return true;
+    const a = hitAnno(x, y);
+    if (a) { annoMenu(a, { left: x, top: y - 10, bottom: y + 10, width: 0 }); return true; }
+    return false;
+  }
+
+  // Gestos táctiles: deslizar pasa página; toque corto se gestiona aquí; pulsación larga = seleccionar (iOS)
   const stage = $('.pdf-stage', viewer);
   let ts = null;
   stage.addEventListener('touchstart', e => { const t = e.changedTouches[0]; ts = { x: t.clientX, y: t.clientY, t: Date.now() }; }, { passive: true });
   stage.addEventListener('touchend', e => {
-    if (!ts) return; const t = e.changedTouches[0]; const dx = t.clientX - ts.x, dy = t.clientY - ts.y;
-    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5) { e.preventDefault(); dx < 0 ? next() : prev(); }
-    else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) { e.preventDefault(); handleTapX(t.clientX); }
-    ts = null;
+    if (!ts) return; const t = e.changedTouches[0]; const dx = t.clientX - ts.x, dy = t.clientY - ts.y, dt = Date.now() - ts.t; ts = null;
+    const sel = document.getSelection(); if (sel && !sel.isCollapsed) return;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 700) { e.preventDefault(); dx < 0 ? next() : prev(); return; }
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && dt < 350) {
+      e.preventDefault();
+      if (selMenu) { hideSelMenu(); return; }
+      if (!onTap(t.clientX, t.clientY)) handleTapX(t.clientX);
+    }
   });
   const onResize = () => render();
   window.addEventListener('resize', onResize);
@@ -680,7 +846,8 @@ async function pdfEngine(blob) {
 
   await render();
   return {
-    supportsHighlights: false,
+    supportsHighlights: true,
+    onTap,
     next: async () => { if (page >= n) return atEndPrompt(); page++; await render(); },
     prev: async () => { if (page > 1) { page--; await render(); } },
     atEnd: () => page >= n,
@@ -712,9 +879,11 @@ async function pdfEngine(blob) {
       return out;
     },
     pageText: async () => (await (await doc.getPage(page)).getTextContent()).items.map(x => x.str).join(' '),
-    draw: () => {}, undraw: () => {},
+    draw: () => drawPage(), undraw: () => {}, refresh: () => drawPage(),
+    drawPlace: () => drawPage(), undrawPlace: () => {},
+    flashPlace: () => { const el = $('.pdf-place, .pdf-pin', hl); if (el) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } },
     applySettings: async () => {},
     rebuild: async () => render(),
-    destroy: () => { window.removeEventListener('resize', onResize); doc.destroy(); },
+    destroy: () => { window.removeEventListener('resize', onResize); document.removeEventListener('selectionchange', onSel); doc.destroy(); },
   };
 }
