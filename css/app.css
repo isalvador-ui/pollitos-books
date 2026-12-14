@@ -1,3 +1,4 @@
+@font-face { font-family: "PB Montserrat"; font-weight: 400; src: url(../fonts/montserrat-latin-400-normal.woff2) format("woff2"); }
 /* Pollito's Books — estilos */
 :root {
   --bg: #ffffff;
@@ -165,7 +166,7 @@ textarea.field { min-height: 120px; resize: vertical; }
 /* ---------- Lector ---------- */
 #reader { position: fixed; inset: 0; z-index: 50; --r-bg: #fff; --r-fg: #000; --r-ui: rgba(0,0,0,.55); background: var(--r-bg); color: var(--r-fg); }
 #reader .stage { position: absolute; left: 0; right: 0; top: calc(var(--safe-top) + var(--top-gap) + 50px); bottom: calc(var(--safe-bottom) + 34px); }
-#reader .stage.pad-s { left: 4%; right: 4%; } #reader .stage.pad-m { left: 7%; right: 7%; } #reader .stage.pad-l { left: 12%; right: 12%; }
+#reader .stage { left: 7%; right: 7%; }
 #reader #viewer { width: 100%; height: 100%; }
 #reader .tapzone { position: absolute; top: 0; bottom: 0; z-index: 2; }
 #reader .r-top { position: absolute; top: 0; left: 0; right: 0; padding: calc(var(--safe-top) + var(--top-gap) + 6px) 14px 6px; display: flex; align-items: center; gap: 8px; z-index: 5; transition: opacity .2s; background: var(--r-bg); }
@@ -279,3 +280,13 @@ input[type=range] { accent-color: var(--accent); }
 
 /* Marca «dónde lo dejé» en EPUB: naranja con borde, distinta de los subrayados */
 #reader .pb-place rect { stroke: #ff9500; stroke-width: 2px; stroke-opacity: 1; }
+
+/* Ajustes de lectura: deslizadores */
+.slider-row { gap: 12px; } .slider-row .sl-l { flex: none; width: 170px; } .slider-row input { flex: 1; }
+.sel-menu { flex-wrap: wrap; max-width: 94vw; }
+/* Guía de lectura */
+.line-guide { position: absolute; left: 0; right: 0; top: calc(var(--safe-top) + var(--top-gap) + 50px); bottom: calc(var(--safe-bottom) + 34px); z-index: 4; pointer-events: none; --y: 40vh; }
+.line-guide .lg-top { position: absolute; left: 0; right: 0; top: 0; height: var(--y); background: rgba(0,0,0,.45); }
+.line-guide .lg-band { position: absolute; left: 0; right: 0; top: var(--y); height: 92px; box-shadow: inset 0 2px 0 rgba(255,149,0,.8), inset 0 -2px 0 rgba(255,149,0,.8); }
+.line-guide .lg-bot { position: absolute; left: 0; right: 0; top: calc(var(--y) + 92px); bottom: 0; background: rgba(0,0,0,.45); }
+.line-guide .lg-handle { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); width: 34px; height: 44px; border-radius: 10px; background: #ff9500; color: #fff; font-size: 20px; pointer-events: auto; touch-action: none; }

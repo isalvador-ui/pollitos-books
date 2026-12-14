@@ -1,11 +1,12 @@
 // Funcionamiento sin conexión.
 // Código de la app: primero la red (para recibir actualizaciones al momento) y, sin conexión, la copia guardada.
 // Librerías e iconos: primero la copia guardada (no cambian).
-const VERSION = 'pb-1.2.3';
+const VERSION = 'pb-1.3.0';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/db.js', 'js/ui.js', 'js/library.js', 'js/reader.js', 'js/backup.js', 'js/paper.js', 'js/stats.js', 'js/recommend.js',
   'vendor/jszip.min.js', 'vendor/epub.min.js', 'vendor/pdf.min.mjs', 'vendor/pdf.worker.min.mjs',
+  'fonts/montserrat-latin-400-normal.woff2', 'fonts/montserrat-latin-400-italic.woff2', 'fonts/montserrat-latin-700-normal.woff2', 'fonts/montserrat-latin-700-italic.woff2',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 self.addEventListener('install', e => {
@@ -19,7 +20,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  const isStatic = /\/(vendor|icons)\//.test(url.pathname);
+  const isStatic = /\/(vendor|icons|fonts)\//.test(url.pathname);
   if (isStatic) {
     e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(r => r || fetch(e.request)));
     return;

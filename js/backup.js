@@ -5,7 +5,7 @@ import { state, loadLibrary } from './library.js';
 import { keySheet } from './recommend.js';
 import { goalsSheet } from './stats.js';
 
-export const APP_VERSION = '1.2.3';
+export const APP_VERSION = '1.3.0';
 let onChange = () => {};
 export function setBackupHook(fn) { onChange = fn; }
 

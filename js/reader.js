@@ -12,25 +12,35 @@ export const THEMES = {
   calm:     { name: 'Calma', bg: '#efe3cc', fg: '#3b2f21' },
   focus:    { name: 'Enfoque', bg: '#fffaf0', fg: '#1b1a17' },
 };
+const FONT_URL = f => new URL(`../fonts/${f}`, import.meta.url).href;
+export const FONT_FACES = `
+  @font-face { font-family: "PB Montserrat"; font-weight: 400; font-style: normal; src: url(${FONT_URL('montserrat-latin-400-normal.woff2')}) format("woff2"); }
+  @font-face { font-family: "PB Montserrat"; font-weight: 400; font-style: italic; src: url(${FONT_URL('montserrat-latin-400-italic.woff2')}) format("woff2"); }
+  @font-face { font-family: "PB Montserrat"; font-weight: 700; font-style: normal; src: url(${FONT_URL('montserrat-latin-700-normal.woff2')}) format("woff2"); }
+  @font-face { font-family: "PB Montserrat"; font-weight: 700; font-style: italic; src: url(${FONT_URL('montserrat-latin-700-italic.woff2')}) format("woff2"); }`;
+// Las mismas de Apple Books + Montserrat (alternativa libre a Proxima Nova, que es de pago y no viene en el iPad)
 export const FONTS = {
   original: { name: 'Original', css: null },
   athelas: { name: 'Athelas', css: 'Athelas, "Iowan Old Style", Georgia, serif' },
+  avenir: { name: 'Avenir Next', css: '"Avenir Next", Avenir, "Helvetica Neue", sans-serif' },
   charter: { name: 'Charter', css: 'Charter, "Bitstream Charter", Georgia, serif' },
   georgia: { name: 'Georgia', css: 'Georgia, serif' },
   iowan: { name: 'Iowan', css: '"Iowan Old Style", "Palatino Linotype", Georgia, serif' },
+  montserrat: { name: 'Montserrat (tipo Proxima Nova)', css: '"PB Montserrat", "Proxima Nova", "Avenir Next", sans-serif' },
   newyork: { name: 'New York', css: 'ui-serif, "New York", Georgia, serif' },
   palatino: { name: 'Palatino', css: 'Palatino, "Palatino Linotype", "Book Antiqua", serif' },
   sf: { name: 'San Francisco', css: '-apple-system, system-ui, "Helvetica Neue", sans-serif' },
   seravek: { name: 'Seravek', css: 'Seravek, "Gill Sans", "Trebuchet MS", sans-serif' },
+  times: { name: 'Times New Roman', css: '"Times New Roman", Times, serif' },
 };
 export const HL_COLORS = { yellow: '#ffd60a', green: '#5bd75b', blue: '#64b5ff', pink: '#ff7eb6', purple: '#b38cff' };
 
-const DEFAULTS = { theme: 'original', font: 'original', size: 100, lh: 1.5, margin: 'm', justify: true, scroll: false, dim: 0, pdfAdapt: true };
+const DEFAULTS = { theme: 'original', font: 'avenir', size: 100, lh: 1.5, margin: 7, justify: true, hyphens: true, bold: false, letter: 0, word: 0, columns: 'auto', appearance: 'auto', scroll: false, dim: 0, pdfAdapt: true, guide: false };
 let S = { ...DEFAULTS };
 
 function themeColors() {
   const t = THEMES[S.theme] || THEMES.original;
-  const sysDark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const sysDark = S.appearance === 'dark' || (S.appearance !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
   if (sysDark && t.darkAlt) return { ...t, ...t.darkAlt, dark: true };
   return t;
 }
@@ -47,6 +57,8 @@ export async function openReader(bookId, onClose) {
   const fileRec = await db.get('files', bookId);
   if (!fileRec) { toast('No se encuentra el archivo de este libro'); return; }
   S = { ...DEFAULTS, ...(await db.setting('reader', {})) };
+  // Avenir Next es la letra por defecto (una sola vez para quien ya usaba la app; después manda lo que elija)
+  if (!S.v2) { S.font = 'avenir'; if (typeof S.margin === 'string') S.margin = { s: 4, m: 7, l: 12 }[S.margin] || 7; S.v2 = true; await db.setSetting('reader', S); }
 
   // Estado: abrir un libro sin leer lo pasa a «a medias»
   const now = Date.now();
@@ -68,7 +80,7 @@ export async function openReader(bookId, onClose) {
       <button class="r-btn" data-x="aa" aria-label="Apariencia">${icons.aa}</button>
       <button class="r-btn" data-x="bm" aria-label="Marcador">${icons.bookmark}</button>
     </div>
-    <div class="stage pad-${S.margin}"><div id="viewer"></div></div>
+    <div class="stage"><div id="viewer"></div></div>
     <div class="bm-flag" hidden><svg viewBox="0 0 18 34"><path d="M0 0h18v34l-9-7-9 7z"/></svg></div>
     <div class="r-foot"><span class="fl"></span><span class="fr"></span></div>
     <div class="r-scrub"><input type="range" min="0" max="1000" value="0"><div class="lbl"></div></div>
@@ -174,7 +186,8 @@ function applyChrome() {
   root.classList.toggle('theme-dark', !!t.dark);
   root.style.colorScheme = t.dark ? 'dark' : 'light';
   $('.dim', root).style.opacity = S.dim;
-  const st = $('.stage', root); st.className = `stage pad-${S.margin}`;
+  const st = $('.stage', root); st.className = 'stage'; st.style.left = st.style.right = (R.book.type === 'pdf' ? 4 : S.margin) + '%';
+  updateGuide();
   setBarColor(t.bg);
 }
 
@@ -329,39 +342,81 @@ async function exportNotes(hls) {
 /* ---------- Apariencia ---------- */
 function appearance() {
   const isPdf = R.book.type === 'pdf';
-  const lh = [['Compacto', 1.3], ['Normal', 1.5], ['Amplio', 1.8]];
-  const mg = [['Estrecho', 's'], ['Normal', 'm'], ['Ancho', 'l']];
+  const seg = (k, opts) => `<span class="mini-seg">${opts.map(([n, v]) => `<button data-seg="${k}" data-v="${v}" class="${String(S[k]) === String(v) ? 'on' : ''}">${n}</button>`).join('')}</span>`;
+  const slider = (k, min, max, step, l, r) => `<div class="row-opt slider-row"><span class="sl-l">${l}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${S[k]}" data-sl="${k}"><span class="sl-r">${r}</span></div>`;
+  const sw = (k, label) => `<div class="row-opt"><span>${label}</span><button class="switch ${S[k] ? 'on' : ''}" data-sw="${k}"></button></div>`;
   const s = sheet(`<button class="close-x" data-close>×</button><h3>Temas y ajustes</h3>
     <div class="row-opt"><span>☀︎</span><input type="range" min="0" max="0.6" step="0.02" value="${S.dim}" data-dim style="flex:1;margin:0 14px"><span style="font-size:20px">☼</span></div>
     ${isPdf ? '' : `<div class="stepper" style="margin:10px 0"><button data-size="-1" style="font-size:15px">A</button><button data-size="1" style="font-size:24px">A</button></div>`}
+    <div class="row-opt"><span>Apariencia</span>${seg('appearance', [['Auto', 'auto'], ['Clara', 'light'], ['Oscura', 'dark']])}</div>
     <div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button data-theme="${k}" class="${S.theme === k ? 'on' : ''}" style="background:${t.bg};color:${t.fg}"><span class="aa" style="${t.bold ? 'font-weight:800' : ''}">Aa</span>${t.name}</button>`).join('')}</div>
-    ${isPdf ? `<div class="group" style="padding:0 16px"><div class="row-opt"><span>Aplicar el tema al PDF<br><small class="subtle" style="font-size:13px">Las fotos se mantienen con sus colores</small></span><button class="switch ${S.pdfAdapt ? 'on' : ''}" data-sw="pdfAdapt"></button></div></div>` : `
+    ${isPdf ? `<div class="group" style="padding:0 16px"><div class="row-opt"><span>Aplicar el tema al PDF<br><small class="subtle" style="font-size:13px">Las fotos se mantienen con sus colores</small></span><button class="switch ${S.pdfAdapt ? 'on' : ''}" data-sw="pdfAdapt"></button></div>${sw('guide', 'Guía de lectura')}</div>` : `
+    <div class="sub" style="margin:14px 0 4px;font-weight:600;color:var(--text)">Personalizar</div>
     <div class="group" style="padding:0 16px">
-      <div class="row-opt"><span>Fuente</span><button data-fonts style="color:var(--accent)">${FONTS[S.font].name} ›</button></div>
-      <div class="row-opt"><span>Interlineado</span><span class="mini-seg">${lh.map(([n, v]) => `<button data-lh="${v}" class="${S.lh === v ? 'on' : ''}">${n}</button>`).join('')}</span></div>
-      <div class="row-opt"><span>Márgenes</span><span class="mini-seg">${mg.map(([n, v]) => `<button data-mg="${v}" class="${S.margin === v ? 'on' : ''}">${n}</button>`).join('')}</span></div>
-      <div class="row-opt"><span>Justificar texto</span><button class="switch ${S.justify ? 'on' : ''}" data-sw="justify"></button></div>
-      <div class="row-opt"><span>Desplazamiento continuo</span><button class="switch ${S.scroll ? 'on' : ''}" data-sw="scroll"></button></div>
-    </div>`}`);
+      <div class="row-opt"><span>Tipo de letra</span><button data-fonts style="color:var(--accent)">${FONTS[S.font]?.name || 'Original'} ›</button></div>
+      ${sw('bold', 'Texto en negrita')}
+    </div>
+    <div class="group" style="padding:0 16px">
+      ${slider('lh', 1.1, 2.4, 0.05, 'Interlineado', '')}
+      ${slider('letter', 0, 0.15, 0.01, 'Espacio entre letras', '')}
+      ${slider('word', 0, 0.6, 0.05, 'Espacio entre palabras', '')}
+      ${slider('margin', 2, 20, 1, 'Márgenes', '')}
+      <div class="row-opt"><span>Columnas</span>${seg('columns', [['Auto', 'auto'], ['Una', '1'], ['Dos', '2']])}</div>
+      ${sw('justify', 'Justificar texto')}
+      ${sw('hyphens', 'Separar palabras con guion')}
+      ${sw('scroll', 'Desplazamiento continuo')}
+      ${sw('guide', 'Guía de lectura')}
+    </div>
+    <div class="actions"><button class="btn-secondary" data-reset>Restablecer ajustes</button></div>`}`);
+  let t;
   const save = async (reflow = true) => { await db.setSetting('reader', S); applyChrome(); if (reflow) await R.engine.applySettings(); };
+  const saveSoon = () => { clearTimeout(t); t = setTimeout(() => save(), 250); };
   $('[data-dim]', s.el).oninput = e => { S.dim = +e.target.value; $('.dim', R.root).style.opacity = S.dim; };
   $('[data-dim]', s.el).onchange = () => save(false);
   $$('[data-size]', s.el).forEach(b => b.onclick = () => { S.size = Math.max(70, Math.min(220, S.size + 10 * +b.dataset.size)); save(); });
   $$('[data-theme]', s.el).forEach(b => b.onclick = () => { S.theme = b.dataset.theme; $$('[data-theme]', s.el).forEach(x => x.classList.toggle('on', x === b)); save(); });
-  $$('[data-lh]', s.el).forEach(b => b.onclick = () => { S.lh = +b.dataset.lh; $$('[data-lh]', s.el).forEach(x => x.classList.toggle('on', x === b)); save(); });
-  $$('[data-mg]', s.el).forEach(b => b.onclick = () => { S.margin = b.dataset.mg; $$('[data-mg]', s.el).forEach(x => x.classList.toggle('on', x === b)); save(); });
+  $$('[data-seg]', s.el).forEach(b => b.onclick = async () => {
+    const k = b.dataset.seg; S[k] = b.dataset.v; $$(`[data-seg="${k}"]`, s.el).forEach(x => x.classList.toggle('on', x === b));
+    if (k === 'columns') { await db.setSetting('reader', S); await R.engine.rebuild(); } else save();
+  });
+  $$('[data-sl]', s.el).forEach(i => i.oninput = () => { S[i.dataset.sl] = +i.value; if (i.dataset.sl === 'margin') applyChrome(); saveSoon(); });
   $$('[data-sw]', s.el).forEach(b => b.onclick = async () => {
     const k = b.dataset.sw; S[k] = !S[k]; b.classList.toggle('on', S[k]);
     if (k === 'scroll') { await db.setSetting('reader', S); s.close(); await R.engine.rebuild(); }
     else if (k === 'pdfAdapt') { await db.setSetting('reader', S); await R.engine.rebuild(); }
+    else if (k === 'guide') { await db.setSetting('reader', S); updateGuide(); }
     else save();
   });
+  const rs = $('[data-reset]', s.el);
+  if (rs) rs.onclick = async () => { const keep = { dim: S.dim, v2: true }; S = { ...DEFAULTS, ...keep }; s.close(); await db.setSetting('reader', S); applyChrome(); await R.engine.rebuild(); toast('Ajustes restablecidos'); };
   const fb = $('[data-fonts]', s.el);
   if (fb) fb.onclick = () => {
     s.close();
-    const f = sheet(`<button class="close-x" data-close>×</button><h3>Fuente</h3><div class="group fonts">${Object.entries(FONTS).map(([k, f]) => `<button class="item" data-f="${k}" style="${f.css ? `font-family:${esc(f.css)}` : ''}"><span>${f.name}</span><span class="check">${S.font === k ? '✓' : ''}</span></button>`).join('')}</div>`);
+    const f = sheet(`<button class="close-x" data-close>×</button><h3>Tipo de letra</h3><div class="group fonts">${Object.entries(FONTS).map(([k, f]) => `<button class="item" data-f="${k}" style="${f.css ? `font-family:${esc(f.css)}` : ''}"><span>${f.name}</span><span class="check">${S.font === k ? '✓' : ''}</span></button>`).join('')}</div>`);
     $$('[data-f]', f.el).forEach(b => b.onclick = async () => { S.font = b.dataset.f; f.close(); await save(); appearance(); });
   };
+}
+
+/* ---------- Guía de lectura (franja que resalta las líneas que estás leyendo) ---------- */
+function updateGuide() {
+  if (!R) return;
+  let g = $('.line-guide', R.root);
+  if (!S.guide) { g?.remove(); return; }
+  if (g) return;
+  g = h(`<div class="line-guide"><div class="lg-top"></div><div class="lg-band"><button class="lg-handle" aria-label="Mover guía">≡</button></div><div class="lg-bot"></div></div>`);
+  R.root.appendChild(g);
+  let y = Math.round(g.getBoundingClientRect().height * 0.35);
+  const top = () => g.getBoundingClientRect().top, maxY = () => g.getBoundingClientRect().height - 92;
+  const place = () => { g.style.setProperty('--y', y + 'px'); };
+  place();
+  const hd = $('.lg-handle', g);
+  hd.addEventListener('touchmove', e => { e.preventDefault(); y = Math.max(0, Math.min(maxY(), e.touches[0].clientY - top() - 46)); place(); }, { passive: false });
+  hd.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch') return;
+    const mv = ev => { y = Math.max(0, Math.min(maxY(), ev.clientY - top() - 46)); place(); };
+    const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up);
+  });
 }
 
 /* ---------- Búsqueda en el libro ---------- */
@@ -438,7 +493,9 @@ function showMenuAt(rect, html, bind) {
 const dots = (cur, ul) => Object.entries(HL_COLORS).map(([k, c]) => `<button class="dot ${cur === k && !ul ? 'on' : ''}" data-c="${k}" style="background:${c}"></button>`).join('');
 
 export function selectionMenu(cfi, text, rect, clear, extra = {}) {
-  showMenuAt(rect, `${dots()}<button class="u" data-ul>U</button><span class="sep"></span><button class="txt" data-note>Nota</button><button class="txt" data-here>Lo dejo aquí</button>`, m => {
+  showMenuAt(rect, `${dots()}<button class="u" data-ul>U</button><span class="sep"></span><button class="txt" data-note>Nota</button><button class="txt" data-here>Lo dejo aquí</button><button class="txt" data-copy>Copiar</button><button class="txt" data-share>Compartir</button>`, m => {
+    $('[data-copy]', m).onclick = async () => { try { await navigator.clipboard.writeText(text); toast('Copiado'); } catch { toast('No se ha podido copiar'); } clear(); hideSelMenu(); };
+    $('[data-share]', m).onclick = async () => { hideSelMenu(); try { await navigator.share({ text: `«${text}»\n— ${R.book.title}${R.book.author ? ', ' + R.book.author : ''}` }); } catch {} clear(); };
     $$('[data-c]', m).forEach(b => b.onclick = () => { addHighlight(cfi, text, b.dataset.c, false, extra); clear(); hideSelMenu(); });
     $('[data-ul]', m).onclick = () => { addHighlight(cfi, text, 'yellow', true, extra); clear(); hideSelMenu(); };
     $('[data-here]', m).onclick = () => {
@@ -535,12 +592,14 @@ async function epubEngine(blob) {
     return `
       html { color-scheme: ${t.dark ? 'dark' : 'light'}; ${S.scroll ? '' : 'touch-action: pan-y pinch-zoom;'} }
       html, body { background: transparent !important; }
-      body { color: ${t.fg} !important; ${t.bold ? 'font-weight: 600 !important;' : ''} -webkit-text-size-adjust: none; }
+      ${FONT_FACES}
+      body { color: ${t.fg} !important; ${t.bold || S.bold ? 'font-weight: 600 !important;' : ''} -webkit-text-size-adjust: none; }
       ${t.dark || S.theme !== 'original' ? `body *:not(a) { color: inherit !important; background-color: transparent !important; } a { color: ${t.dark ? '#7ab8ff' : 'inherit'} !important; }` : ''}
-      ${t.bold ? 'p, span, div, li, em, i { font-weight: 600 !important; }' : ''}
+      ${t.bold || S.bold ? 'p, span, div, li, em, i, a { font-weight: 600 !important; }' : ''}
+      body p, body li, body div, body span { ${S.letter ? `letter-spacing: ${S.letter}em !important;` : ''} ${S.word ? `word-spacing: ${S.word}em !important;` : ''} }
       ${f ? `body, body p, body div, body span, body li, body em, body i, body h1, body h2, body h3, body h4 { font-family: ${f} !important; }` : ''}
       body p, body li, body div { line-height: ${S.lh} !important; }
-      body p { text-align: ${S.justify ? 'justify' : 'left'} !important; -webkit-hyphens: auto; hyphens: auto; }
+      body p { text-align: ${S.justify ? 'justify' : 'left'} !important; -webkit-hyphens: ${S.hyphens ? 'auto' : 'manual'}; hyphens: ${S.hyphens ? 'auto' : 'manual'}; }
       img, svg { max-width: 100% !important; ${t.dark ? 'filter: brightness(.85);' : ''} }
       ::selection { background: rgba(255, 196, 0, .4); }
     `;
@@ -566,7 +625,7 @@ async function epubEngine(blob) {
       width: '100%', height: '100%',
       flow: S.scroll ? 'scrolled' : 'paginated',
       manager: S.scroll ? 'continuous' : 'default',
-      spread: 'auto', minSpreadWidth: 900, allowScriptedContent: true, // necesario en iPad: sin esto Safari no avisa de toques, deslizamientos ni selección
+      spread: S.columns === '1' ? 'none' : S.columns === '2' ? 'always' : 'auto', minSpreadWidth: S.columns === '2' ? 0 : 900, allowScriptedContent: true, // necesario en iPad: sin esto Safari no avisa de toques, deslizamientos ni selección
     });
     rendition.hooks.content.register(styleContents);
     rendition.themes.fontSize(S.size + '%');
