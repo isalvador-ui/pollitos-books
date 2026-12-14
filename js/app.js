@@ -45,6 +45,7 @@ async function init() {
   await render();
   $$('#tabbar button').forEach(b => b.onclick = () => { if (tab === b.dataset.tab) views[tab].scrollTo({ top: 0, behavior: 'smooth' }); showTab(b.dataset.tab); });
   for (const id of ['#file-import', '#file-import-multi']) $(id).onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await importFiles(f); };
+  $('#file-folder').onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await importFiles(f, { sync: true }); };
   $('#file-restore').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await restoreBackup(f); };
   setBarColor();
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (document.getElementById('reader').hidden) setBarColor(); render(); });

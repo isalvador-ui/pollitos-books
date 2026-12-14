@@ -22,6 +22,7 @@ export const icons = {
   bookmark: '<svg viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1m1 2v12.3l5-3.2 5 3.2V5z"/></svg>',
   bookmarkFill: '<svg viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1"/></svg>',
   speaker: '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zm12.5-1.8a6 6 0 0 1 0 9.6l-1.2-1.6a4 4 0 0 0 0-6.4zM15 10.2a2 2 0 0 1 0 3.6z"/></svg>',
+  sync: '<svg viewBox="0 0 24 24" style="width:16px;height:16px;vertical-align:-3px;margin-right:5px"><path d="M12 4a8 8 0 0 1 7.4 5H17v2h6V5h-2v2.3A10 10 0 0 0 2 12h2a8 8 0 0 1 8-8m8 8a8 8 0 0 1-15.4 3H7v-2H1v6h2v-2.3A10 10 0 0 0 22 12z"/></svg>',
   pin: '<svg viewBox="0 0 24 24"><path d="M5 3h2v18H5zm3 1h10.5l-2.3 4 2.3 4H8zm2 2v4h5.1l-1.1-2 1.1-2z"/></svg>',
   pause: '<svg viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z"/></svg>',
   gear: '<svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7m0 2a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M10.6 2h2.8l.5 2.6a8 8 0 0 1 1.9 1.1l2.5-.9 1.4 2.4-2 1.7a8 8 0 0 1 0 2.2l2 1.7-1.4 2.4-2.5-.9a8 8 0 0 1-1.9 1.1l-.5 2.6h-2.8l-.5-2.6a8 8 0 0 1-1.9-1.1l-2.5.9-1.4-2.4 2-1.7a8 8 0 0 1 0-2.2l-2-1.7 1.4-2.4 2.5.9a8 8 0 0 1 1.9-1.1z"/></svg>',

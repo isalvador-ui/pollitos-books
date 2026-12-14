@@ -11,9 +11,11 @@ export function hooksRender() { hooks.render(); }
 /* Menú del botón «+» */
 export function addMenu() {
   const s = sheet(`<button class="close-x" data-close>×</button><h3>Añadir</h3>
+    <div class="group"><button class="item accent" data-a="folder">Sincronizar mi carpeta de libros…<small>solo añade los nuevos</small></button></div>
     <div class="group"><button class="item" data-a="file">Ebook o PDF del iPad…<small>EPUB · PDF</small></button><button class="item" data-a="multi">Varios ebooks a la vez…</button></div>
     <div class="group"><button class="item" data-a="paper">Libro en papel o sin archivo…<small>con portada</small></button></div>`);
   $$('[data-a]', s.el).forEach(b => b.onclick = () => { s.close(); const a = b.dataset.a;
+    if (a === 'folder') document.getElementById('file-folder').click();
     if (a === 'file') document.getElementById('file-import').click();
     if (a === 'multi') document.getElementById('file-import-multi').click();
     if (a === 'paper') addPaperBook(); });
@@ -141,14 +143,17 @@ function cleanName(name) {
   return t ? t[0].toUpperCase() + t.slice(1) : name;
 }
 
-export async function importFiles(files) {
-  if (!files.length) return;
+export async function importFiles(files, { sync = false } = {}) {
+  files = [...files].filter(f => /\.(epub|pdf)$/i.test(f.name) && !f.name.startsWith('.'));
+  if (!files.length) { toast(sync ? 'No hay EPUB ni PDF en esa carpeta' : 'No se ha elegido ningún EPUB o PDF'); return; }
   const b = busy('Importando…');
   let ok = 0, dup = 0, fail = 0;
   try { navigator.storage?.persist?.(); } catch {}
   for (const [i, file] of [...files].entries()) {
     b.set(`Importando ${i + 1} de ${files.length}…`);
     try {
+      // Sincronización de carpeta: si ya está (mismo nombre, tamaño y fecha) no hace falta leerlo
+      if (state.books.some(x => x.fileName === file.name && x.size === file.size && (!x.lastModified || x.lastModified === file.lastModified) && !x.fileMissing)) { dup++; continue; }
       const buf = await file.arrayBuffer();
       const hash = await sha1(buf);
       const existing = state.books.find(x => x.hash === hash);
@@ -165,7 +170,7 @@ export async function importFiles(files) {
       const id = uid();
       const fallbackTitle = cleanName(file.name);
       const book = {
-        id, hash, type: isPdf ? 'pdf' : 'epub', fileName: file.name, size: file.size,
+        id, hash, type: isPdf ? 'pdf' : 'epub', fileName: file.name, size: file.size, lastModified: file.lastModified,
         title: (meta.title || fallbackTitle).trim(), author: (meta.author || '').trim(), language: meta.language || '',
         pages: meta.pages || null, addedAt: Date.now(),
         status: 'unread', rating: null, progress: 0, position: null,
@@ -184,6 +189,7 @@ export async function importFiles(files) {
   const parts = [];
   if (ok) parts.push(`${ok} ${ok === 1 ? 'libro añadido' : 'libros añadidos'}`);
   if (dup) parts.push(`${dup} ya estaba${dup === 1 ? '' : 'n'} en la biblioteca`);
+  if (sync && !ok && !fail) parts.length = 0, parts.push('Todo al día: no hay libros nuevos en la carpeta');
   if (fail) parts.push(`${fail} no se ha${fail === 1 ? '' : 'n'} podido abrir (¿protegido con DRM?)`);
   toast(parts.join(' · '), 3500);
   hooks.render();
@@ -357,7 +363,7 @@ export function renderLibrary(el) {
   const chips = [['all', 'Todos'], ...(hasPdf ? [['pdf', 'PDF']] : []), ...(hasPaper ? [['paper', 'Papel']] : []), ...state.collections.map(c => [c.id, c.name])];
   const sec = (title, list) => list.length ? `<h2 class="section">${title}<span class="count">${list.length}</span></h2><div class="grid">${list.map(bookCard).join('')}</div>` : '';
   el.innerHTML = `<div class="wrap">
-    <div class="topbar"><button class="icon-btn" data-import aria-label="Añadir libros">${icons.plus}</button><button class="icon-btn" data-lib-more aria-label="Más">${icons.more}</button></div>
+    <div class="topbar"><button class="icon-btn" data-sync aria-label="Sincronizar carpeta" style="width:auto;padding:0 12px;font-size:14px;font-weight:600">${icons.sync} Sincronizar</button><button class="icon-btn" data-import aria-label="Añadir libros">${icons.plus}</button><button class="icon-btn" data-lib-more aria-label="Más">${icons.more}</button></div>
     <h1 class="large">Biblioteca</h1>
     <div class="chips">${chips.map(([k, n]) => `<button class="chip ${state.filter === k ? 'active' : ''}" data-filter="${k}">${esc(n)}</button>`).join('')}</div>
     ${books.length === 0 ? emptyHTML(state.filter === 'all') : ''}
@@ -370,6 +376,7 @@ export function renderLibrary(el) {
   bindCards(el);
   $$('[data-filter]', el).forEach(c => c.onclick = () => { state.filter = c.dataset.filter; renderLibrary(el); });
   $$('[data-import]', el).forEach(b => b.onclick = addMenu);
+  $$('[data-sync]', el).forEach(b => b.onclick = () => document.getElementById('file-folder').click());
   el.querySelector('[data-lib-more]').onclick = () => {
     const sh = sheet(`<button class="close-x" data-close>×</button><h3>Biblioteca</h3>
       <div class="group"><button class="item" data-x="import">Añadir un ebook o PDF…</button><button class="item" data-x="multi">Añadir varios a la vez…</button><button class="item" data-x="paper">Añadir libro en papel o sin archivo…</button><button class="item" data-x="coll">Gestionar colecciones…</button></div>
