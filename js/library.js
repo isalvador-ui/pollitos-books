@@ -1,10 +1,33 @@
 // Biblioteca: importación, estados, valoraciones, colecciones y vistas.
 import { db, uid } from './db.js';
 import { $, $$, h, esc, icons, sheet, toast, busy, confirmSheet, promptSheet, coverHTML, setCoverUrl, pct, fmtDate, onLongPress } from './ui.js';
+import { addPaperBook, bookForm, addMinutes, setCurrentPage } from './paper.js';
 
 export const state = { books: [], collections: [], filter: 'all', query: '' };
 let hooks = { open: () => {}, settings: () => {}, render: () => {} };
 export function setHooks(h) { hooks = { ...hooks, ...h }; }
+export function hooksRender() { hooks.render(); }
+
+/* Menú del botón «+» */
+export function addMenu() {
+  const s = sheet(`<button class="close-x" data-close>×</button><h3>Añadir</h3>
+    <div class="group"><button class="item" data-a="file">Ebook o PDF del iPad…<small>EPUB · PDF</small></button><button class="item" data-a="multi">Varios ebooks a la vez…</button></div>
+    <div class="group"><button class="item" data-a="paper">Libro en papel o sin archivo…<small>con portada</small></button></div>`);
+  $$('[data-a]', s.el).forEach(b => b.onclick = () => { s.close(); const a = b.dataset.a;
+    if (a === 'file') document.getElementById('file-import').click();
+    if (a === 'multi') document.getElementById('file-import-multi').click();
+    if (a === 'paper') addPaperBook(); });
+}
+
+const DAY = 86400000;
+export function bookStats(b) {
+  const parts = [];
+  if (b.startedAt) parts.push(`Empezado el ${fmtDate(b.startedAt)}`);
+  if (b.finishedAt && b.status === 'finished') parts.push(`terminado el ${fmtDate(b.finishedAt)}`);
+  if (b.startedAt && b.finishedAt && b.status === 'finished') { const d = Math.max(1, Math.round((b.finishedAt - b.startedAt) / DAY)); parts.push(`${d} día${d === 1 ? '' : 's'}`); }
+  if (b.readMs > 60000) { const m = Math.round(b.readMs / 60000); parts.push(m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min de lectura` : `${m} min de lectura`); }
+  return parts.join(' · ');
+}
 
 export const RATINGS = {
   like: { e: '❤️', label: 'Me gustó' },
@@ -51,6 +74,7 @@ function filtered() {
   const f = state.filter;
   if (f === 'all') return state.books;
   if (f === 'pdf') return state.books.filter(b => b.type === 'pdf');
+  if (f === 'paper') return state.books.filter(b => b.type === 'paper');
   return state.books.filter(b => (b.collections || []).includes(f));
 }
 
@@ -208,14 +232,15 @@ export function bookMenu(book) {
   if (st !== 'reading' && st !== 'unread') statusItems.push(`<button class="item" data-a="reading">Volver a «a medias»</button>`);
   if (st !== 'abandoned') statusItems.push(`<button class="item" data-a="abandoned">Marcar como abandonado</button>`);
   if (st !== 'unread') statusItems.push(`<button class="item" data-a="unread">Marcar como sin leer</button>`);
-  const info = [STATUS_LABEL[st]];
-  if (st === 'reading') info.push(pct(book.progress));
-  if (st === 'finished' && book.finishedAt) info.push(fmtDate(book.finishedAt));
+  const info = [STATUS_LABEL[st] + (book.type === 'paper' ? ' · sin archivo' : '')];
+  if (st === 'reading' && book.progress) info.push(pct(book.progress));
+  const stats = bookStats(book);
   const s = sheet(`<button class="close-x" data-close>×</button>
-    <div class="head"><div class="thumb">${coverHTML(book)}</div><div style="min-width:0"><h3>${esc(book.title)}</h3><div class="sub" style="margin:0">${esc(book.author || 'Autor desconocido')}</div><div class="sub" style="margin:4px 0 0">${info.join(' · ')}</div></div></div>
+    <div class="head"><div class="thumb">${coverHTML(book)}</div><div style="min-width:0"><h3>${esc(book.title)}</h3><div class="sub" style="margin:0">${esc(book.author || 'Autor desconocido')}</div><div class="sub" style="margin:4px 0 0">${info.join(' · ')}</div>${stats ? `<div class="sub" style="margin:2px 0 0;font-size:13px">${esc(stats)}</div>` : ''}</div></div>
     <div class="seg3">${Object.entries(RATINGS).map(([k, r]) => `<button data-r="${k}" class="${book.rating === k ? 'on' : ''}"><span class="e">${r.e}</span>${r.label}</button>`).join('')}</div>
-    <div class="group">${book.fileMissing ? '' : '<button class="item accent" data-a="open">Abrir</button>'}${statusItems.join('')}</div>
-    <div class="group"><button class="item" data-a="collections">Añadir a colección…</button><button class="item" data-a="edit">Editar título y autor</button></div>
+    ${book.type === 'paper' ? `<div class="group"><button class="item accent" data-a="minutes">Añadir minutos leídos hoy…</button><button class="item" data-a="page">Actualizar página actual…</button></div>` : ''}
+    <div class="group">${book.fileMissing || book.type === 'paper' ? '' : '<button class="item accent" data-a="open">Abrir</button>'}${statusItems.join('')}</div>
+    <div class="group"><button class="item" data-a="collections">Añadir a colección…</button><button class="item" data-a="edit">Editar datos y fechas…</button></div>
     <div class="group"><button class="item danger" data-a="delete">Eliminar de la biblioteca</button></div>`);
   $$('[data-r]', s.el).forEach(btn => btn.onclick = async () => {
     await setRating(book, btn.dataset.r);
@@ -230,11 +255,9 @@ export function bookMenu(book) {
       await setStatus(book, a);
       if (a === 'finished') finishedSheet(book);
     } else if (a === 'collections') collectionsSheet(book);
-    else if (a === 'edit') {
-      const t = await promptSheet('Título', book.title); if (t === null) return;
-      const au = await promptSheet('Autor', book.author || ''); if (au === null) return;
-      book.title = t.trim() || book.title; book.author = au.trim(); await saveBook(book); hooks.render();
-    } else if (a === 'delete') {
+    else if (a === 'edit') bookForm(book);
+    else if (a === 'minutes') addMinutes(book);
+    else if (a === 'page') setCurrentPage(book); else if (a === 'delete') {
       if (await confirmSheet('Eliminar libro', `«${book.title}» se eliminará de este iPad junto con sus subrayados y notas.`, 'Eliminar', true)) { await deleteBook(book); toast('Libro eliminado'); }
     }
   });
@@ -289,7 +312,7 @@ function bookCard(b) {
   let info;
   if (b.fileMissing) info = '<span>Falta el archivo</span>';
   else if (b.status === 'unread') info = '<span class="badge-new">NUEVO</span>';
-  else if (b.status === 'reading') info = `<span>${pct(b.progress)}</span>`;
+  else if (b.status === 'reading') info = `<span>${b.type === 'paper' && !b.progress ? 'LEYENDO' : pct(b.progress)}</span>`;
   else if (b.status === 'finished') info = '<span class="badge-done">LEÍDO</span>';
   else info = '<span class="badge-done">ABANDONADO</span>';
   const r = b.rating ? `<span class="rating-dot">${RATINGS[b.rating].e}</span>` : '';
@@ -301,7 +324,7 @@ function bookCard(b) {
 
 function bindCards(root) {
   $$('[data-open]', root).forEach(el => {
-    el.onclick = () => { const b = getBook(el.dataset.open); if (b.fileMissing) { toast('Importa de nuevo este libro para recuperar el archivo'); document.getElementById('file-import').click(); } else hooks.open(b.id); };
+    el.onclick = () => { const b = getBook(el.dataset.open); if (b.type === 'paper') { bookMenu(b); return; } if (b.fileMissing) { toast('Importa de nuevo este libro para recuperar el archivo'); document.getElementById('file-import').click(); } else hooks.open(b.id); };
     onLongPress(el, () => bookMenu(getBook(el.dataset.open)));
   });
   $$('[data-more]', root).forEach(el => el.onclick = e => { e.stopPropagation(); bookMenu(getBook(el.dataset.more)); });
@@ -312,8 +335,8 @@ function currentBlock(b, label = 'Leyendo ahora') {
     <button class="cover-btn" data-open="${b.id}">${coverHTML(b)}</button>
     <div class="details"><div class="label">${label}</div><div class="title">${esc(b.title)}</div><div class="author">${esc(b.author || '')}</div>
       <div class="bar"><i style="width:${Math.round((b.progress || 0) * 100)}%"></i></div>
-      <div class="subtle">${pct(b.progress)} leído${b.rating ? ' · ' + RATINGS[b.rating].e : ''}</div>
-      <button class="btn-primary" data-open="${b.id}">Continuar</button>
+      <div class="subtle">${b.type === 'paper' ? (b.progress ? pct(b.progress) + ' leído · ' : '') + 'en papel' : pct(b.progress) + ' leído'}${b.rating ? ' · ' + RATINGS[b.rating].e : ''}</div>
+      <button class="btn-primary" data-open="${b.id}">${b.type === 'paper' ? 'Anotar lectura' : 'Continuar'}</button>
       <button class="more-btn" data-more="${b.id}" style="margin-left:10px;vertical-align:middle">${icons.more}</button>
     </div></div>`;
 }
@@ -323,7 +346,8 @@ export function renderLibrary(el) {
   const books = filtered();
   const s = sections(books);
   const hasPdf = state.books.some(b => b.type === 'pdf');
-  const chips = [['all', 'Todos'], ...(hasPdf ? [['pdf', 'PDF']] : []), ...state.collections.map(c => [c.id, c.name])];
+  const hasPaper = state.books.some(b => b.type === 'paper');
+  const chips = [['all', 'Todos'], ...(hasPdf ? [['pdf', 'PDF']] : []), ...(hasPaper ? [['paper', 'Papel']] : []), ...state.collections.map(c => [c.id, c.name])];
   const sec = (title, list) => list.length ? `<h2 class="section">${title}<span class="count">${list.length}</span></h2><div class="grid">${list.map(bookCard).join('')}</div>` : '';
   el.innerHTML = `<div class="wrap">
     <div class="topbar"><button class="icon-btn" data-import aria-label="Añadir libros">${icons.plus}</button><button class="icon-btn" data-lib-more aria-label="Más">${icons.more}</button></div>
@@ -338,23 +362,23 @@ export function renderLibrary(el) {
   </div>`;
   bindCards(el);
   $$('[data-filter]', el).forEach(c => c.onclick = () => { state.filter = c.dataset.filter; renderLibrary(el); });
-  $$('[data-import]', el).forEach(b => b.onclick = () => document.getElementById('file-import').click());
+  $$('[data-import]', el).forEach(b => b.onclick = addMenu);
   el.querySelector('[data-lib-more]').onclick = () => {
     const sh = sheet(`<button class="close-x" data-close>×</button><h3>Biblioteca</h3>
-      <div class="group"><button class="item" data-x="import">Añadir un libro…</button><button class="item" data-x="multi">Añadir varios libros a la vez…</button><button class="item" data-x="coll">Gestionar colecciones…</button></div>
+      <div class="group"><button class="item" data-x="import">Añadir un ebook o PDF…</button><button class="item" data-x="multi">Añadir varios a la vez…</button><button class="item" data-x="paper">Añadir libro en papel o sin archivo…</button><button class="item" data-x="coll">Gestionar colecciones…</button></div>
       <div class="group"><button class="item" data-x="settings">Copias de seguridad y ajustes…</button></div>`);
-    $$('[data-x]', sh.el).forEach(b => b.onclick = () => { sh.close(); const x = b.dataset.x; if (x === 'import') document.getElementById('file-import').click(); if (x === 'multi') document.getElementById('file-import-multi').click(); if (x === 'coll') manageCollections(); if (x === 'settings') hooks.settings(); });
+    $$('[data-x]', sh.el).forEach(b => b.onclick = () => { sh.close(); const x = b.dataset.x; if (x === 'import') document.getElementById('file-import').click(); if (x === 'multi') document.getElementById('file-import-multi').click(); if (x === 'paper') addPaperBook(); if (x === 'coll') manageCollections(); if (x === 'settings') hooks.settings(); });
   };
 }
 
 function emptyHTML(all) {
   return all
-    ? `<div class="empty"><div class="big">🐣</div><h3>Tu biblioteca está vacía</h3><p>Añade libros EPUB o PDF desde Archivos o iCloud Drive.</p><button class="btn-primary" data-import>Añadir libros</button></div>`
+    ? `<div class="empty"><div class="big">🐣</div><h3>Tu biblioteca está vacía</h3><p>Añade libros EPUB o PDF desde Archivos o iCloud Drive, o libros en papel que hayas leído.</p><button class="btn-primary" data-import>Añadir libros</button></div>`
     : `<div class="empty"><p>No hay libros en esta colección.</p></div>`;
 }
 
 /* ---------- Vista Inicio ---------- */
-export function renderHome(el, extraTop = '') {
+export function renderHome(el, extraTop = '', extraBottom = '') {
   const s = sections(state.books);
   const row = (title, list) => list.length ? `<h2 class="section">${title}</h2><div class="row-scroll">${list.slice(0, 20).map(bookCard).join('')}</div>` : '';
   el.innerHTML = `<div class="wrap">
@@ -365,10 +389,11 @@ export function renderHome(el, extraTop = '') {
     ${s.current ? currentBlock(s.current) : (state.books.length ? `<div class="banner"><div class="grow"><b>No estás leyendo nada ahora mismo</b>Elige un libro de «Sin leer» para empezar.</div></div>` : '')}
     ${row('Continuar', s.reading)}
     ${row('Sin leer', s.unread)}
+    ${state.books.length ? extraBottom : ''}
     ${row('Leídos recientemente', s.finished.slice(0, 10))}
   </div>`;
   bindCards(el);
-  $$('[data-import]', el).forEach(b => b.onclick = () => document.getElementById('file-import').click());
+  $$('[data-import]', el).forEach(b => b.onclick = addMenu);
   el.querySelector('[data-settings]').onclick = () => hooks.settings();
 }
 

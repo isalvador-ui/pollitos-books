@@ -90,7 +90,7 @@ const PALETTE = [['#2c3e50', '#4b6584'], ['#7b2d26', '#b33939'], ['#1e5245', '#2
 function hash(s) { let x = 0; for (const c of s) x = (x * 31 + c.charCodeAt(0)) | 0; return Math.abs(x); }
 
 export function coverHTML(book) {
-  const url = getCoverUrl(book.id);
+  const url = getCoverUrl(book.id) || book.coverUrl;
   if (url) return `<img class="cover" src="${url}" alt="" loading="lazy" draggable="false">`;
   const [a, b] = PALETTE[hash(book.title || book.id) % PALETTE.length];
   return `<div class="gen-cover" style="background:linear-gradient(160deg,${a},${b})"><div class="t">${esc(book.title || 'Sin título')}</div><div class="a">${esc(book.author || '')}</div></div>`;

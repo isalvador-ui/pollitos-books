@@ -2,8 +2,10 @@
 import { db } from './db.js';
 import { $, $$, sheet, toast, busy, confirmSheet, fmtBytes, fmtDate, esc } from './ui.js';
 import { state, loadLibrary } from './library.js';
+import { keySheet } from './recommend.js';
+import { goalsSheet } from './stats.js';
 
-export const APP_VERSION = '1.1.3';
+export const APP_VERSION = '1.2.0';
 let onChange = () => {};
 export function setBackupHook(fn) { onChange = fn; }
 
@@ -27,7 +29,7 @@ export async function createBackup(full) {
     const data = {
       app: 'pollitos-books', format: 1, appVersion: APP_VERSION, createdAt: Date.now(), kind: full ? 'full' : 'light',
       books: await db.all('books'), annotations: await db.all('annotations'), collections: await db.all('collections'),
-      daily: await db.all('daily'), settings: (await db.all('settings')).filter(s => s.key !== 'lastBackupAt'),
+      daily: await db.all('daily'), settings: (await db.all('settings')).filter(s => s.key !== 'lastBackupAt' && s.key !== 'claudeKey'),
     };
     zip.file('data.json', JSON.stringify(data));
     for (const c of await db.all('covers')) zip.file(`covers/${c.id}.jpg`, c.blob, { compression: 'STORE' });
@@ -90,7 +92,7 @@ export async function restoreBackup(file) {
         await db.put('files', { id: bk.id, blob: new Blob([await f.async('arraybuffer')], { type: bk.type === 'pdf' ? 'application/pdf' : 'application/epub+zip' }) });
         bk.fileMissing = false;
       } else {
-        bk.fileMissing = !(await db.get('files', bk.id));
+        bk.fileMissing = bk.type === 'paper' ? false : !(await db.get('files', bk.id));
       }
       await db.put('books', bk);
     }
@@ -120,6 +122,8 @@ export async function settingsSheet() {
       <button class="item" data-b="restore">Restaurar desde una copia…</button>
     </div>
     <div class="group" style="padding:0 16px"><div class="row-opt"><span>Recordarme hacer copia</span><span class="mini-seg">${[[0, 'No'], [7, '7 días'], [15, '15 días'], [30, '30 días']].map(([v, n]) => `<button data-every="${v}" class="${every === v ? 'on' : ''}">${n}</button>`).join('')}</span></div></div>
+    <div class="sub" style="margin:16px 0 4px;font-weight:600;color:var(--text)">Lectura</div>
+    <div class="group"><button class="item" data-b="goals">Retos…</button><button class="item" data-b="key">Recomendaciones (clave de Claude)…</button></div>
     <div class="sub" style="margin:16px 0 4px;font-weight:600;color:var(--text)">Almacenamiento</div>
     <div class="group" style="padding:0 16px">
       <div class="row-opt"><span>Espacio usado</span><span class="subtle">${used || '—'}</span></div>
@@ -128,7 +132,10 @@ export async function settingsSheet() {
     <p class="subtle" style="font-size:13px">Los libros y las notas se guardan solo en este iPad. Haz copias periódicas en iCloud Drive para no perderlos si cambias de iPad o borras los datos de Safari.</p>`);
   $$('[data-b]', s.el).forEach(btn => btn.onclick = () => {
     const x = btn.dataset.b; s.close();
-    if (x === 'restore') document.getElementById('file-restore').click(); else createBackup(x === 'full');
+    if (x === 'restore') document.getElementById('file-restore').click();
+    else if (x === 'goals') goalsSheet(onChange);
+    else if (x === 'key') keySheet();
+    else createBackup(x === 'full');
   });
   $$('[data-every]', s.el).forEach(btn => btn.onclick = async () => {
     await db.setSetting('backupEvery', +btn.dataset.every);
