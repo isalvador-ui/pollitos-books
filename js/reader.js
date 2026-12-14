@@ -35,7 +35,7 @@ export const FONTS = {
 };
 export const HL_COLORS = { yellow: '#ffd60a', green: '#5bd75b', blue: '#64b5ff', pink: '#ff7eb6', purple: '#b38cff' };
 
-const DEFAULTS = { theme: 'original', font: 'avenir', size: 100, lh: 1.5, margin: 7, justify: true, hyphens: true, bold: false, letter: 0, word: 0, columns: 'auto', appearance: 'auto', scroll: false, dim: 0, pdfAdapt: true, guide: false };
+const DEFAULTS = { turn: 'slide', theme: 'original', font: 'avenir', size: 100, lh: 1.5, margin: 7, justify: true, hyphens: true, bold: false, letter: 0, word: 0, columns: 'auto', appearance: 'auto', scroll: false, dim: 0, pdfAdapt: true, guide: false };
 let S = { ...DEFAULTS };
 
 function themeColors() {
@@ -206,8 +206,37 @@ function updateFooter(left, right, frac) {
   updateBookmarkFlag();
 }
 
-function next() { touch(); hideSelMenu(); R?.engine?.next(); }
-function prev() { touch(); hideSelMenu(); R?.engine?.prev(); }
+function next() { touch(); hideSelMenu(); if (R?.engine) turn(1, () => R.engine.next()); }
+function prev() { touch(); hideSelMenu(); if (R?.engine) turn(-1, () => R.engine.prev()); }
+
+/* Animación al pasar página: deslizar, fundido o ninguna */
+let turning = false;
+async function turn(dir, fn) {
+  const mode = S.turn || 'slide';
+  const atEdge = dir > 0 ? R.engine.atEnd() : false;
+  if (mode === 'none' || R.tts || (S.scroll && R.book.type !== 'pdf') || atEdge || !document.body.animate) return fn();
+  if (turning) return; // no encadenar animaciones si se toca muy rápido
+  turning = true;
+  const el = $('.stage', R.root);
+  try {
+    if (mode === 'slide') {
+      await el.animate([{ transform: 'translateX(0)', opacity: 1 }, { transform: `translateX(${dir > 0 ? -18 : 18}%)`, opacity: 0 }], { duration: 150, easing: 'cubic-bezier(.4,0,1,1)' }).finished;
+      el.style.opacity = '0';
+      await fn();
+      await new Promise(r => requestAnimationFrame(r));
+      el.style.opacity = '';
+      await el.animate([{ transform: `translateX(${dir > 0 ? 18 : -18}%)`, opacity: 0 }, { transform: 'translateX(0)', opacity: 1 }], { duration: 220, easing: 'cubic-bezier(0,0,.2,1)' }).finished;
+    } else {
+      await el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110 }).finished;
+      el.style.opacity = '0';
+      await fn();
+      await new Promise(r => requestAnimationFrame(r));
+      el.style.opacity = '';
+      await el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 }).finished;
+    }
+  } catch (e) { console.warn(e); el.style.opacity = ''; }
+  finally { turning = false; }
+}
 
 function handleTapX(x) {
   touch();
@@ -349,6 +378,7 @@ function appearance() {
     <div class="row-opt"><span>☀︎</span><input type="range" min="0" max="0.6" step="0.02" value="${S.dim}" data-dim style="flex:1;margin:0 14px"><span style="font-size:20px">☼</span></div>
     ${isPdf ? '' : `<div class="stepper" style="margin:10px 0"><button data-size="-1" style="font-size:15px">A</button><button data-size="1" style="font-size:24px">A</button></div>`}
     <div class="row-opt"><span>Apariencia</span>${seg('appearance', [['Auto', 'auto'], ['Clara', 'light'], ['Oscura', 'dark']])}</div>
+    <div class="row-opt"><span>Pasar página</span>${seg('turn', [['Deslizar', 'slide'], ['Fundido', 'fade'], ['Ninguna', 'none']])}</div>
     <div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button data-theme="${k}" class="${S.theme === k ? 'on' : ''}" style="background:${t.bg};color:${t.fg}"><span class="aa" style="${t.bold ? 'font-weight:800' : ''}">Aa</span>${t.name}</button>`).join('')}</div>
     ${isPdf ? `<div class="group" style="padding:0 16px"><div class="row-opt"><span>Aplicar el tema al PDF<br><small class="subtle" style="font-size:13px">Las fotos se mantienen con sus colores</small></span><button class="switch ${S.pdfAdapt ? 'on' : ''}" data-sw="pdfAdapt"></button></div>${sw('guide', 'Guía de lectura')}</div>` : `
     <div class="sub" style="margin:14px 0 4px;font-weight:600;color:var(--text)">Personalizar</div>
@@ -377,7 +407,9 @@ function appearance() {
   $$('[data-theme]', s.el).forEach(b => b.onclick = () => { S.theme = b.dataset.theme; $$('[data-theme]', s.el).forEach(x => x.classList.toggle('on', x === b)); save(); });
   $$('[data-seg]', s.el).forEach(b => b.onclick = async () => {
     const k = b.dataset.seg; S[k] = b.dataset.v; $$(`[data-seg="${k}"]`, s.el).forEach(x => x.classList.toggle('on', x === b));
-    if (k === 'columns') { await db.setSetting('reader', S); await R.engine.rebuild(); } else save();
+    if (k === 'columns') { await db.setSetting('reader', S); await R.engine.rebuild(); }
+    else if (k === 'turn') await db.setSetting('reader', S);
+    else save();
   });
   $$('[data-sl]', s.el).forEach(i => i.oninput = () => { S[i.dataset.sl] = +i.value; if (i.dataset.sl === 'margin') applyChrome(); saveSoon(); });
   $$('[data-sw]', s.el).forEach(b => b.onclick = async () => {
