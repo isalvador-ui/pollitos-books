@@ -58,6 +58,7 @@ export async function openReader(bookId, onClose) {
   if (!fileRec) { toast('No se encuentra el archivo de este libro'); return; }
   S = { ...DEFAULTS, ...(await db.setting('reader', {})) };
   // Avenir Next es la letra por defecto (una sola vez para quien ya usaba la app; después manda lo que elija)
+  if (!S.v3) { if (S.rate === 0.85) S.rate = 0.75; if (S.rate === 1) S.rate = 0.9; if (S.rate === 1.15) S.rate = 1.05; S.voice = null; S.v3 = true; await db.setSetting('reader', S); }
   if (!S.v2) { S.font = 'avenir'; if (typeof S.margin === 'string') S.margin = { s: 4, m: 7, l: 12 }[S.margin] || 7; S.v2 = true; await db.setSetting('reader', S); }
 
   // Estado: abrir un libro sin leer lo pasa a «a medias»
@@ -482,10 +483,14 @@ const GOOD = /m[oó]nica|jorge|marisol|paulina|juan|diego|isabela|francisca|ange
 function voicesFor(lang = 'es') {
   return speechSynthesis.getVoices().filter(v => v.lang.replace('_', '-').toLowerCase().startsWith(lang) && !NOVELTY.test(v.name));
 }
+// En iPad la versión «Mejorada» suele llamarse igual («Mónica»): se distingue por su identificador
+const vq = v => /premium|calidad superior/i.test(v.name + ' ' + v.voiceURI) ? 'premium' : /enhanced|mejorad/i.test(v.name + ' ' + v.voiceURI) ? 'mejorada' : /compact/i.test(v.voiceURI) ? 'básica' : '';
 function voiceScore(v) {
   let s = 0;
-  if (/premium|calidad superior/i.test(v.name)) s += 40;
-  if (/enhanced|mejorad/i.test(v.name)) s += 30;
+  const q = vq(v);
+  if (q === 'premium') s += 40;
+  if (q === 'mejorada') s += 30;
+  if (q === 'básica') s -= 5;
   if (GOOD.test(v.name)) s += 10;
   if (/es-es/i.test(v.lang.replace('_', '-'))) s += 5;
   if (v.localService) s += 1;
@@ -528,7 +533,7 @@ async function speakPage() {
     if (i >= parts.length) { pageDone(); return; }
     const u = new SpeechSynthesisUtterance(parts[i]);
     if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = lang === 'es' ? 'es-ES' : lang;
-    u.rate = S.rate || 1; u.pitch = 1;
+    u.rate = S.rate || 0.9; u.pitch = 1;
     u.onend = () => speakOne(i + 1);
     u.onerror = e => { if (e.error !== 'interrupted' && e.error !== 'canceled') speakOne(i + 1); };
     speechSynthesis.speak(u);
@@ -554,23 +559,25 @@ async function voiceSheet() {
   const lang = (R.book.language || 'es').slice(0, 2).toLowerCase();
   const list = voicesFor(lang).sort((a, b) => voiceScore(b) - voiceScore(a));
   const cur = pickVoice(lang);
-  const rates = [['Lenta', 0.85], ['Normal', 1], ['Rápida', 1.15]];
+
   const s = sheet(`<button class="close-x" data-close>×</button><h3>Voz para leer en voz alta</h3>
     <div class="sub">Las voces marcadas como «Mejorada» o «Premium» suenan mucho más naturales. Si no aparecen, descárgalas en Ajustes del iPad → Accesibilidad → Contenido leído → Voces → Español.</div>
-    <div class="row-opt"><span>Velocidad</span><span class="mini-seg">${rates.map(([n, v]) => `<button data-rate="${v}" class="${(S.rate || 1) === v ? 'on' : ''}">${n}</button>`).join('')}</span></div>
-    <div class="group fonts" style="max-height:320px">${list.map(v => `<div class="item"><button data-v="${esc(v.voiceURI)}" style="flex:1;text-align:left">${esc(v.name)} <small>${esc(v.lang)}</small></button><button data-try="${esc(v.voiceURI)}" style="color:var(--accent);margin:0 12px">Probar</button><span class="check">${cur && v.voiceURI === cur.voiceURI ? '✓' : ''}</span></div>`).join('') || '<div class="item"><small>No hay voces en español instaladas</small></div>'}</div>`);
+    <div class="row-opt slider-row"><span class="sl-l">Velocidad <small class="subtle" data-ratelbl>${Math.round((S.rate || 0.9) * 100)} %</small></span><span style="font-size:13px">🐢</span><input type="range" min="0.5" max="1.2" step="0.05" value="${S.rate || 0.9}" data-rate><span style="font-size:13px">🐇</span></div>
+    <div class="group fonts" style="max-height:320px">${list.map(v => `<div class="item"><button data-v="${esc(v.voiceURI)}" style="flex:1;text-align:left">${esc(v.name)}${vq(v) ? ` <b style="color:var(--accent);font-size:12px">${vq(v) === 'básica' ? '' : vq(v).toUpperCase()}</b>` : ''} <small>${esc(v.lang)}${vq(v) === 'básica' ? ' · básica' : ''}</small></button><button data-try="${esc(v.voiceURI)}" style="color:var(--accent);margin:0 12px">Probar</button><span class="check">${cur && v.voiceURI === cur.voiceURI ? '✓' : ''}</span></div>`).join('') || '<div class="item"><small>No hay voces en español instaladas</small></div>'}</div>`);
   const find = uri => list.find(v => v.voiceURI === uri);
   $$('[data-try]', s.el).forEach(b => b.onclick = () => {
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance('Aquel invierno el viento llegó antes que las cartas. ¿Te gusta cómo suena esta voz?');
-    const v = find(b.dataset.try); u.voice = v; u.lang = v.lang; u.rate = S.rate || 1; speechSynthesis.speak(u);
+    const v = find(b.dataset.try); u.voice = v; u.lang = v.lang; u.rate = S.rate || 0.9; speechSynthesis.speak(u);
   });
   $$('[data-v]', s.el).forEach(b => b.onclick = async () => {
     S.voice = b.dataset.v; await db.setSetting('reader', S);
     $$('.check', s.el).forEach(c => c.textContent = ''); b.parentElement.querySelector('.check').textContent = '✓';
     if (R.tts) speakPage();
   });
-  $$('[data-rate]', s.el).forEach(b => b.onclick = async () => { S.rate = +b.dataset.rate; await db.setSetting('reader', S); $$('[data-rate]', s.el).forEach(x => x.classList.toggle('on', x === b)); });
+  const rt = $('[data-rate]', s.el);
+  rt.oninput = () => { $('[data-ratelbl]', s.el).textContent = Math.round(rt.value * 100) + ' %'; };
+  rt.onchange = async () => { S.rate = +rt.value; await db.setSetting('reader', S); };
 }
 
 /* ---------- Menú de selección y subrayados ---------- */
