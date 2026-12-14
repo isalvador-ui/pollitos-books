@@ -85,6 +85,7 @@ export async function openReader(bookId, onClose) {
   // Toques en los márgenes (fuera del texto) y en PDF
   root.addEventListener('click', e => {
     if (!R || e.target.closest('.r-top, .r-scrub')) return;
+    if (Date.now() - (R.lastTouchTap || 0) < 700) return; // ya gestionado por el toque
     if (selMenu) { hideSelMenu(); return; }
     if (R.engine?.onTap?.(e.clientX, e.clientY)) return;
     if (R.placing) { toast('Toca sobre una palabra del texto'); return; }
@@ -455,6 +456,11 @@ async function addHighlight(cfi, text, color, underline, extra = {}) {
 
 /* Palabra bajo el dedo */
 function wordRangeAt(doc, x, y) {
+  // el dedo no es preciso: si cae entre líneas, se prueba un poco más arriba y más abajo
+  for (const dy of [0, -8, 8, -16, 16, -24, 24]) { const w = wordRangeAtExact(doc, x, y + dy); if (w) return w; }
+  return null;
+}
+function wordRangeAtExact(doc, x, y) {
   let r = null;
   if (doc.caretRangeFromPoint) r = doc.caretRangeFromPoint(x, y);
   else if (doc.caretPositionFromPoint) { const p = doc.caretPositionFromPoint(x, y); if (p) { r = doc.createRange(); r.setStart(p.offsetNode, p.offset); } }
@@ -490,7 +496,7 @@ async function epubEngine(blob) {
     const t = themeColors();
     const f = FONTS[S.font]?.css;
     return `
-      html { color-scheme: ${t.dark ? 'dark' : 'light'}; }
+      html { color-scheme: ${t.dark ? 'dark' : 'light'}; ${S.scroll ? '' : 'touch-action: pan-y pinch-zoom;'} }
       html, body { background: transparent !important; }
       body { color: ${t.fg} !important; ${t.bold ? 'font-weight: 600 !important;' : ''} -webkit-text-size-adjust: none; }
       ${t.dark || S.theme !== 'original' ? `body *:not(a) { color: inherit !important; background-color: transparent !important; } a { color: ${t.dark ? '#7ab8ff' : 'inherit'} !important; }` : ''}
@@ -523,7 +529,7 @@ async function epubEngine(blob) {
       width: '100%', height: '100%',
       flow: S.scroll ? 'scrolled' : 'paginated',
       manager: S.scroll ? 'continuous' : 'default',
-      spread: 'auto', minSpreadWidth: 900, allowScriptedContent: false,
+      spread: 'auto', minSpreadWidth: 900, allowScriptedContent: true, // necesario en iPad: sin esto Safari no avisa de toques, deslizamientos ni selección
     });
     rendition.hooks.content.register(styleContents);
     rendition.themes.fontSize(S.size + '%');
@@ -552,6 +558,7 @@ async function epubEngine(blob) {
         return;
       }
       if (e.target?.closest?.('a')) return;
+      if (Date.now() - (R?.swiped || 0) < 500) return;
       const sel = e.view?.getSelection?.();
       if (sel && !sel.isCollapsed) return;
       if (selMenu) { hideSelMenu(); return; }
@@ -563,7 +570,7 @@ async function epubEngine(blob) {
       if (!ts || S.scroll) return;
       const t = e.changedTouches[0]; const dx = t.screenX - ts.x, dy = t.screenY - ts.y;
       const sel = e.view?.getSelection?.();
-      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - ts.t < 700 && (!sel || sel.isCollapsed)) { dx < 0 ? next() : prev(); }
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - ts.t < 900 && (!sel || sel.isCollapsed)) { R.swiped = Date.now(); dx < 0 ? next() : prev(); }
       ts = null;
     });
     rendition.on('selected', (cfiRange, contents) => {
@@ -874,12 +881,13 @@ async function pdfEngine(blob) {
   const stage = $('.pdf-stage', viewer);
   let ts = null;
   stage.addEventListener('touchstart', e => { const t = e.changedTouches[0]; ts = { x: t.clientX, y: t.clientY, t: Date.now() }; }, { passive: true });
+  stage.addEventListener('touchcancel', () => { ts = null; });
   stage.addEventListener('touchend', e => {
     if (!ts) return; const t = e.changedTouches[0]; const dx = t.clientX - ts.x, dy = t.clientY - ts.y, dt = Date.now() - ts.t; ts = null;
     const sel = document.getSelection(); if (sel && !sel.isCollapsed) return;
-    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 700) { e.preventDefault(); dx < 0 ? next() : prev(); return; }
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5 && dt < 900) { e.preventDefault(); R.lastTouchTap = Date.now(); dx < 0 ? next() : prev(); return; }
     if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && dt < 350) {
-      e.preventDefault();
+      e.preventDefault(); R.lastTouchTap = Date.now();
       if (selMenu) { hideSelMenu(); return; }
       if (!onTap(t.clientX, t.clientY)) handleTapX(t.clientX);
     }

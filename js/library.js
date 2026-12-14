@@ -239,7 +239,7 @@ export function bookMenu(book) {
     <div class="head"><div class="thumb">${coverHTML(book)}</div><div style="min-width:0"><h3>${esc(book.title)}</h3><div class="sub" style="margin:0">${esc(book.author || 'Autor desconocido')}</div><div class="sub" style="margin:4px 0 0">${info.join(' · ')}</div>${stats ? `<div class="sub" style="margin:2px 0 0;font-size:13px">${esc(stats)}</div>` : ''}</div></div>
     <div class="seg3">${Object.entries(RATINGS).map(([k, r]) => `<button data-r="${k}" class="${book.rating === k ? 'on' : ''}"><span class="e">${r.e}</span>${r.label}</button>`).join('')}</div>
     ${book.type === 'paper' ? `<div class="group"><button class="item accent" data-a="minutes">Añadir minutos leídos hoy…</button><button class="item" data-a="page">Actualizar página actual…</button></div>` : ''}
-    <div class="group">${book.fileMissing || book.type === 'paper' ? '' : '<button class="item accent" data-a="open">Abrir</button>'}${statusItems.join('')}</div>
+    <div class="group">${book.fileMissing || book.type === 'paper' ? '' : '<button class="item accent" data-a="open">Abrir</button>'}${book.type !== 'paper' && (book.progress > 0 || book.position) ? '<button class="item" data-a="restart">Empezar desde el principio</button>' : ''}${statusItems.join('')}</div>
     <div class="group"><button class="item" data-a="collections">Añadir a colección…</button><button class="item" data-a="edit">Editar datos y fechas…</button></div>
     <div class="group"><button class="item danger" data-a="delete">Eliminar de la biblioteca</button></div>`);
   $$('[data-r]', s.el).forEach(btn => btn.onclick = async () => {
@@ -256,6 +256,13 @@ export function bookMenu(book) {
       if (a === 'finished') finishedSheet(book);
     } else if (a === 'collections') collectionsSheet(book);
     else if (a === 'edit') bookForm(book);
+    else if (a === 'restart') {
+      if (!(await confirmSheet('Empezar desde el principio', 'El libro se abrirá en la primera página y el progreso volverá a 0 %. Los subrayados y notas se conservan.', 'Empezar de nuevo'))) return;
+      book.progress = 0; book.position = null; if (book.status !== 'reading') { book.status = 'reading'; book.finishedAt = null; book.abandonedAt = null; }
+      book.startedAt = Date.now(); book.lastOpened = Date.now();
+      for (const an of await db.byIndex('annotations', 'bookId', book.id)) if (an.type === 'place') await db.del('annotations', an.id);
+      await saveBook(book); hooks.render(); toast('Progreso reiniciado');
+    }
     else if (a === 'minutes') addMinutes(book);
     else if (a === 'page') setCurrentPage(book); else if (a === 'delete') {
       if (await confirmSheet('Eliminar libro', `«${book.title}» se eliminará de este iPad junto con sus subrayados y notas.`, 'Eliminar', true)) { await deleteBook(book); toast('Libro eliminado'); }

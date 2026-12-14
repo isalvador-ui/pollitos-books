@@ -173,7 +173,9 @@ textarea.field { min-height: 120px; resize: vertical; }
 #reader .r-btn { width: 38px; height: 38px; border-radius: 19px; display: inline-flex; align-items: center; justify-content: center; color: var(--r-fg); }
 #reader .r-btn svg { width: 22px; height: 22px; }
 #reader .r-btn.on { color: var(--accent); }
-#reader.chrome-hidden .r-top .r-btn, #reader.chrome-hidden .r-scrub { opacity: 0; pointer-events: none; }
+#reader.chrome-hidden .r-top .r-btn:not([data-x="close"]), #reader.chrome-hidden .r-scrub { opacity: 0; pointer-events: none; }
+#reader.chrome-hidden .r-top .r-btn[data-x="close"] { opacity: .45; } /* la X siempre está, para poder salir */
+#reader .pdf-stage { touch-action: pan-y pinch-zoom; }
 #reader .r-foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 20px calc(var(--safe-bottom) + 8px); display: flex; justify-content: space-between; font-size: 12px; color: var(--r-ui); z-index: 4; font-variant-numeric: tabular-nums; }
 #reader .r-scrub { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--safe-bottom) + 34px); width: min(520px, 86%); z-index: 6; background: var(--sheet); color: var(--text); border-radius: 14px; padding: 10px 16px; box-shadow: 0 6px 30px rgba(0,0,0,.25); transition: opacity .2s; }
 #reader .r-scrub input { width: 100%; accent-color: var(--accent); }
