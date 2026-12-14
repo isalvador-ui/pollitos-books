@@ -252,7 +252,7 @@ function getPlace() { return R?.annos.find(a => a.type === 'place') || null; }
 function updatePlaceBtn() { const b = R && $('[data-x="place"]', R.root); if (b) b.classList.toggle('on', !!getPlace() || !!R.placing); }
 function startPlacing() {
   R.placing = true; updatePlaceBtn(); setChromeHidden(true);
-  toast('Toca la palabra donde lo dejas', 3000);
+  toast('Mantén el dedo sobre la palabra donde lo dejas', 3500);
 }
 let placeQueue = Promise.resolve();
 export function setPlace(info) {
@@ -476,6 +476,27 @@ function wordRangeAt(doc, x, y) {
   for (const dy of [0, -8, 8, -16, 16, -24, 24]) { const w = wordRangeAtExact(doc, x, y + dy); if (w) return w; }
   return null;
 }
+/* Primera palabra de una selección, calculada sobre el propio texto (sin coordenadas: exacto también en iPad) */
+function wordFromRange(range) {
+  const doc = range.startContainer.ownerDocument || range.startContainer;
+  const isW = c => c && /[\p{L}\p{N}'’-]/u.test(c);
+  let node = range.startContainer, off = range.startOffset;
+  if (node.nodeType !== 3) {
+    const root = range.commonAncestorContainer.nodeType === 3 ? range.commonAncestorContainer.parentNode : range.commonAncestorContainer;
+    const tw = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    node = null; while (tw.nextNode()) { if (range.intersectsNode(tw.currentNode) && /\S/.test(tw.currentNode.textContent)) { node = tw.currentNode; break; } }
+    if (!node) return null; off = node === range.startContainer ? range.startOffset : 0;
+  }
+  const txt = node.textContent;
+  while (off < txt.length && !isW(txt[off])) off++;          // saltar espacios o signos iniciales
+  if (off >= txt.length) return null;
+  let i = off, j = off;
+  while (i > 0 && isW(txt[i - 1])) i--;
+  while (j < txt.length && isW(txt[j])) j++;
+  const w = doc.createRange(); w.setStart(node, i); w.setEnd(node, j);
+  return w;
+}
+
 function wordRangeAtExact(doc, x, y) {
   let r = null;
   if (doc.caretRangeFromPoint) r = doc.caretRangeFromPoint(x, y);
@@ -553,6 +574,7 @@ async function epubEngine(blob) {
     rendition.on('relocated', loc => {
       if (!R) return;
       location = loc;
+      clearTimeout(R.marksT); R.marksT = setTimeout(redrawMarks, 350);
       const frac = locationsReady ? book.locations.percentageFromCfi(loc.start.cfi) : null;
       R.book.position = loc.start.cfi;
       if (frac != null) R.book.progress = Math.max(0, Math.min(1, frac));
@@ -594,6 +616,12 @@ async function epubEngine(blob) {
       const range = contents.range(cfiRange);
       const text = range.toString().trim();
       if (!text) return;
+      if (R.placing) {
+        const w = wordFromRange(range);
+        try { contents.window.getSelection().removeAllRanges(); } catch {}
+        if (w) setPlace({ cfi: contents.cfiFromRange(w), text: w.toString() });
+        return;
+      }
       const rr = range.getBoundingClientRect();
       const fr = contents.window.frameElement.getBoundingClientRect();
       const rect = { left: rr.left + fr.left, top: rr.top + fr.top, bottom: rr.bottom + fr.top, width: rr.width };
@@ -634,11 +662,12 @@ async function epubEngine(blob) {
     try { rendition.annotations.highlight(a.cfi, { place: 1 }, () => placeMenu(), 'pb-place', { fill: '#ff9500', 'fill-opacity': 0.55, 'mix-blend-mode': 'multiply' }); } catch (e) { console.warn(e); }
   }
   function undrawPlace(a) { try { rendition.annotations.remove(a.cfi, 'highlight'); } catch {} }
+  // Recolocar subrayados y marca cuando el texto termina de maquetarse (tipos de letra, estilos)
+  function redrawMarks() { try { for (const v of rendition.manager?.views?._views || []) v.pane?.render?.(); } catch {} }
   function placeFromSelection(cfi) {
     try {
       const range = rendition.getRange(cfi); const doc = range.startContainer.ownerDocument;
-      const r0 = [...range.getClientRects()].find(r => r.width > 1 && r.height > 1);
-      const w = r0 && wordRangeAtExact(doc, r0.left + Math.min(4, r0.width / 2), r0.top + r0.height / 2);
+      const w = wordFromRange(range);
       const contents = rendition.getContents().find(c => c.document === doc);
       if (w && contents) return { cfi: contents.cfiFromRange(w), text: w.toString() };
     } catch (e) { console.warn(e); }
@@ -868,6 +897,11 @@ async function pdfEngine(blob) {
     return [{ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }];
   }
   function placeFromSelection(cfi, extra) {
+    const sel = document.getSelection();
+    if (sel && sel.rangeCount && !sel.isCollapsed && tl.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      const w = wordFromRange(sel.getRangeAt(0)); const wr = w && wordRect(w);
+      if (wr) return { cfi: 'page:' + page, text: w.toString(), rects: wr };
+    }
     const r = (extra?.rects || [])[0]; if (!r) return null;
     const pr = pageDiv.getBoundingClientRect();
     const w = wordRangeAtExact(document, pr.left + (r.x * pr.width) + Math.min(4, r.w * pr.width / 2), pr.top + (r.y + r.h / 2) * pr.height);
@@ -893,6 +927,12 @@ async function pdfEngine(blob) {
       const text = sel.toString().replace(/\s+/g, ' ').trim();
       if (!text) return;
       touch();
+      if (R.placing) {
+        const w = wordFromRange(range); const wr = w && wordRect(w);
+        sel.removeAllRanges();
+        if (wr) setPlace({ cfi: 'page:' + page, text: w.toString(), rects: wr }).then(drawPage);
+        return;
+      }
       const rects = rectsOf(range);
       const rr = range.getBoundingClientRect();
       selectionMenu('page:' + page, text, { left: rr.left, top: rr.top, bottom: rr.bottom, width: rr.width }, () => { sel.removeAllRanges(); drawPage(); }, { rects });
