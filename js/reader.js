@@ -104,8 +104,12 @@ export async function openReader(bookId, onClose) {
   b.close();
   if (book.type === 'pdf') { $('[data-x="aa"]', root).hidden = false; }
   setChromeHidden(true);
-  const place = R.annos.find(a => a.type === 'place');
-  if (place) { R.engine.drawPlace(place); updatePlaceBtn(); if (place.cfi !== R.engine.position().cfi || book.type === 'pdf') { await R.engine.goTo(place.cfi); R.engine.flashPlace?.(place); } }
+  // Solo puede haber una marca «dónde lo dejé» por libro: si hubiera varias (versiones anteriores), se queda la más reciente
+  const places = R.annos.filter(a => a.type === 'place').sort((a, b) => b.createdAt - a.createdAt);
+  for (const extra of places.slice(1)) { R.engine.undrawPlace(extra); await db.del('annotations', extra.id); R.annos = R.annos.filter(a => a !== extra); }
+  if (places.length > 1) R.engine.refresh?.();
+  const place = places[0];
+  if (place) { updatePlaceBtn(); if (place.cfi !== R.engine.position().cfi || book.type === 'pdf') { await R.engine.goTo(place.cfi); R.engine.flashPlace?.(place); } }
   R.timer = setInterval(tick, TICK_MS);
   document.addEventListener('visibilitychange', onVis);
   document.addEventListener('keydown', onKey);
@@ -250,11 +254,19 @@ function startPlacing() {
   R.placing = true; updatePlaceBtn(); setChromeHidden(true);
   toast('Toca la palabra donde lo dejas', 3000);
 }
-export async function setPlace(info) {
-  if (!R || !info) return;
+let placeQueue = Promise.resolve();
+export function setPlace(info) {
+  if (!R || !info) return Promise.resolve();
   R.placing = false;
-  const old = getPlace();
-  if (old) { R.engine.undrawPlace(old); await db.del('annotations', old.id); R.annos = R.annos.filter(a => a !== old); R.engine.refresh?.(); }
+  // en cola: dos toques muy seguidos nunca pueden crear dos marcas
+  placeQueue = placeQueue.then(() => doSetPlace(info)).catch(e => console.warn(e));
+  return placeQueue;
+}
+async function doSetPlace(info) {
+  if (!R) return;
+  for (const old of R.annos.filter(a => a.type === 'place')) { R.engine.undrawPlace(old); await db.del('annotations', old.id); }
+  R.annos = R.annos.filter(a => a.type !== 'place');
+  R.engine.refresh?.();
   const pos = R.engine.position();
   const a = { id: uid(), bookId: R.book.id, type: 'place', cfi: info.cfi, text: info.text || '', rects: info.rects || null, point: info.point || null, label: pos.label, frac: pos.frac, createdAt: Date.now() };
   await db.put('annotations', a); R.annos.push(a);
@@ -429,7 +441,11 @@ export function selectionMenu(cfi, text, rect, clear, extra = {}) {
   showMenuAt(rect, `${dots()}<button class="u" data-ul>U</button><span class="sep"></span><button class="txt" data-note>Nota</button><button class="txt" data-here>Lo dejo aquí</button>`, m => {
     $$('[data-c]', m).forEach(b => b.onclick = () => { addHighlight(cfi, text, b.dataset.c, false, extra); clear(); hideSelMenu(); });
     $('[data-ul]', m).onclick = () => { addHighlight(cfi, text, 'yellow', true, extra); clear(); hideSelMenu(); };
-    $('[data-here]', m).onclick = () => { setPlace({ cfi, text: text.split(/\s+/).slice(0, 4).join(' '), rects: extra.rects }); clear(); hideSelMenu(); };
+    $('[data-here]', m).onclick = () => {
+      // la marca es siempre una sola palabra: la primera de lo seleccionado
+      const info = R.engine.placeFromSelection?.(cfi, extra) || { cfi, text: text.split(/\s+/)[0], rects: (extra.rects || []).slice(0, 1) };
+      setPlace(info); clear(); hideSelMenu();
+    };
     $('[data-note]', m).onclick = async () => {
       hideSelMenu();
       const a = await addHighlight(cfi, text, 'yellow', false, extra); clear();
@@ -618,6 +634,16 @@ async function epubEngine(blob) {
     try { rendition.annotations.highlight(a.cfi, { place: 1 }, () => placeMenu(), 'pb-place', { fill: '#ff9500', 'fill-opacity': 0.55, 'mix-blend-mode': 'multiply' }); } catch (e) { console.warn(e); }
   }
   function undrawPlace(a) { try { rendition.annotations.remove(a.cfi, 'highlight'); } catch {} }
+  function placeFromSelection(cfi) {
+    try {
+      const range = rendition.getRange(cfi); const doc = range.startContainer.ownerDocument;
+      const r0 = [...range.getClientRects()].find(r => r.width > 1 && r.height > 1);
+      const w = r0 && wordRangeAtExact(doc, r0.left + Math.min(4, r0.width / 2), r0.top + r0.height / 2);
+      const contents = rendition.getContents().find(c => c.document === doc);
+      if (w && contents) return { cfi: contents.cfiFromRange(w), text: w.toString() };
+    } catch (e) { console.warn(e); }
+    return null;
+  }
 
   async function genLocations() {
     if (locationsReady || !R) return;
@@ -696,7 +722,7 @@ async function epubEngine(blob) {
       } catch (e) { console.warn(e); }
       return '';
     },
-    draw, undraw, drawPlace, undrawPlace,
+    draw, undraw, drawPlace, undrawPlace, placeFromSelection,
     applySettings: async () => {
       rendition.themes.fontSize(S.size + '%');
       rendition.getContents().forEach(styleContents);
@@ -830,8 +856,23 @@ async function pdfEngine(blob) {
   }
   function rectsOf(range) {
     const pr = pageDiv.getBoundingClientRect();
-    return [...range.getClientRects()].filter(r => r.width > 1 && r.height > 1)
+    return [...range.getClientRects()].filter(r => r.width > 1 && r.height > 1 && r.left >= pr.left - 2 && r.right <= pr.right + 2 && r.top >= pr.top - 2 && r.bottom <= pr.bottom + 2)
       .map(r => ({ x: (r.left - pr.left) / pr.width, y: (r.top - pr.top) / pr.height, w: r.width / pr.width, h: r.height / pr.height }));
+  }
+  // Para la marca de palabra: un único rectángulo, el de la línea donde está la palabra
+  function wordRect(range) {
+    const rs = rectsOf(range); if (!rs.length) return null;
+    const f = rs[0], same = rs.filter(r => Math.abs((r.y + r.h / 2) - (f.y + f.h / 2)) < f.h * 0.6);
+    const x0 = Math.min(...same.map(r => r.x)), x1 = Math.max(...same.map(r => r.x + r.w));
+    const y0 = Math.min(...same.map(r => r.y)), y1 = Math.max(...same.map(r => r.y + r.h));
+    return [{ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }];
+  }
+  function placeFromSelection(cfi, extra) {
+    const r = (extra?.rects || [])[0]; if (!r) return null;
+    const pr = pageDiv.getBoundingClientRect();
+    const w = wordRangeAtExact(document, pr.left + (r.x * pr.width) + Math.min(4, r.w * pr.width / 2), pr.top + (r.y + r.h / 2) * pr.height);
+    if (w && tl.contains(w.startContainer)) { const rr = wordRect(w); if (rr) return { cfi: 'page:' + page, text: w.toString(), rects: rr }; }
+    return { cfi: 'page:' + page, text: '', rects: [r] };
   }
   function hitAnno(x, y) {
     const pr = pageDiv.getBoundingClientRect();
@@ -866,7 +907,8 @@ async function pdfEngine(blob) {
       const pr = pageDiv.getBoundingClientRect();
       if (x < pr.left || x > pr.right || y < pr.top || y > pr.bottom) { toast('Toca sobre la página'); return true; }
       const w = hasText ? wordRangeAt(document, x, y) : null;
-      if (w && tl.contains(w.startContainer)) setPlace({ cfi: 'page:' + page, text: w.toString(), rects: rectsOf(w) }).then(drawPage);
+      const wr = w && tl.contains(w.startContainer) ? wordRect(w) : null;
+      if (wr) setPlace({ cfi: 'page:' + page, text: w.toString(), rects: wr }).then(drawPage);
       else setPlace({ cfi: 'page:' + page, point: { x: (x - pr.left) / pr.width, y: (y - pr.top) / pr.height } }).then(drawPage);
       return true;
     }
@@ -939,7 +981,7 @@ async function pdfEngine(blob) {
     },
     pageText: async () => (await (await doc.getPage(page)).getTextContent()).items.map(x => x.str).join(' '),
     draw: () => drawPage(), undraw: () => {}, refresh: () => drawPage(),
-    drawPlace: () => drawPage(), undrawPlace: () => {},
+    drawPlace: () => drawPage(), undrawPlace: () => {}, placeFromSelection,
     flashPlace: () => { const el = $('.pdf-place, .pdf-pin', hl); if (el) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } },
     applySettings: async () => render(),
     rebuild: async () => render(),
