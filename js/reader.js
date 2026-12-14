@@ -379,6 +379,7 @@ function appearance() {
     ${isPdf ? '' : `<div class="stepper" style="margin:10px 0"><button data-size="-1" style="font-size:15px">A</button><button data-size="1" style="font-size:24px">A</button></div>`}
     <div class="row-opt"><span>Apariencia</span>${seg('appearance', [['Auto', 'auto'], ['Clara', 'light'], ['Oscura', 'dark']])}</div>
     <div class="row-opt"><span>Pasar página</span>${seg('turn', [['Deslizar', 'slide'], ['Fundido', 'fade'], ['Ninguna', 'none']])}</div>
+    <div class="row-opt"><span>Voz (leer en voz alta)</span><button data-voice style="color:var(--accent)">Elegir ›</button></div>
     <div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button data-theme="${k}" class="${S.theme === k ? 'on' : ''}" style="background:${t.bg};color:${t.fg}"><span class="aa" style="${t.bold ? 'font-weight:800' : ''}">Aa</span>${t.name}</button>`).join('')}</div>
     ${isPdf ? `<div class="group" style="padding:0 16px"><div class="row-opt"><span>Aplicar el tema al PDF<br><small class="subtle" style="font-size:13px">Las fotos se mantienen con sus colores</small></span><button class="switch ${S.pdfAdapt ? 'on' : ''}" data-sw="pdfAdapt"></button></div>${sw('guide', 'Guía de lectura')}</div>` : `
     <div class="sub" style="margin:14px 0 4px;font-weight:600;color:var(--text)">Personalizar</div>
@@ -421,6 +422,7 @@ function appearance() {
   });
   const rs = $('[data-reset]', s.el);
   if (rs) rs.onclick = async () => { const keep = { dim: S.dim, v2: true }; S = { ...DEFAULTS, ...keep }; s.close(); await db.setSetting('reader', S); applyChrome(); await R.engine.rebuild(); toast('Ajustes restablecidos'); };
+  $('[data-voice]', s.el).onclick = () => { s.close(); voiceSheet(); };
   const fb = $('[data-fonts]', s.el);
   if (fb) fb.onclick = () => {
     s.close();
@@ -473,8 +475,42 @@ function searchSheet() {
 }
 
 /* ---------- Lectura en voz alta ---------- */
+// iPadOS trae voces de broma (Bells, Bubbles, Organ, Grandma…) y voces «compactas» de baja calidad.
+// Se descartan las de broma y se elige la mejor voz instalada; ella puede elegir otra en Aa → Voz.
+const NOVELTY = /albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|good news|hysterical|jester|organ|superstar|trinoids|whisper|wobble|zarvox|junior|kathy|ralph|fred|eddy|flo\b|grandma|grandpa|abuel|reed|rocko|sandy|shelley/i;
+const GOOD = /m[oó]nica|jorge|marisol|paulina|juan|diego|isabela|francisca|angelica|carlos|lucia|luc[ií]a|elvira|alvaro|álvaro/i;
+function voicesFor(lang = 'es') {
+  return speechSynthesis.getVoices().filter(v => v.lang.replace('_', '-').toLowerCase().startsWith(lang) && !NOVELTY.test(v.name));
+}
+function voiceScore(v) {
+  let s = 0;
+  if (/premium|calidad superior/i.test(v.name)) s += 40;
+  if (/enhanced|mejorad/i.test(v.name)) s += 30;
+  if (GOOD.test(v.name)) s += 10;
+  if (/es-es/i.test(v.lang.replace('_', '-'))) s += 5;
+  if (v.localService) s += 1;
+  return s;
+}
+function pickVoice(lang) {
+  const list = voicesFor(lang);
+  return list.find(v => v.voiceURI === S.voice) || list.sort((a, b) => voiceScore(b) - voiceScore(a))[0] || null;
+}
+function waitVoices() {
+  return new Promise(res => {
+    if (speechSynthesis.getVoices().length) return res();
+    speechSynthesis.addEventListener('voiceschanged', () => res(), { once: true });
+    setTimeout(res, 1500);
+  });
+}
+// Frases cortas: la entonación y las pausas mejoran mucho frente a leer la página entera de golpe
+function sentences(text) {
+  return (text.replace(/\s+/g, ' ').trim().match(/[^.!?…;:]+[.!?…;:»”"']*\s*/g) || [text]).map(x => x.trim()).filter(x => /\p{L}/u.test(x))
+    .reduce((acc, x) => { if (acc.length && acc[acc.length - 1].length < 60) acc[acc.length - 1] += ' ' + x; else acc.push(x); return acc; }, []);
+}
+
 async function startTts() {
   if (!('speechSynthesis' in window)) { toast('Este dispositivo no permite lectura en voz alta'); return; }
+  await waitVoices();
   R.tts = true;
   $('[data-x="tts"]', R.root).innerHTML = icons.pause;
   $('[data-x="tts"]', R.root).classList.add('on');
@@ -482,30 +518,60 @@ async function startTts() {
 }
 async function speakPage() {
   if (!R?.tts) return;
-  const text = (await R.engine.pageText()).replace(/\s+/g, ' ').trim();
-  const lang = (R.book.language || 'es').slice(0, 2);
-  const u = new SpeechSynthesisUtterance(text || ' ');
-  u.lang = lang === 'es' ? 'es-ES' : R.book.language || 'es-ES';
-  const voice = speechSynthesis.getVoices().find(v => v.lang.replace('_', '-').startsWith(u.lang.slice(0, 2)) && /premium|enhanced|mejorad/i.test(v.name))
-    || speechSynthesis.getVoices().find(v => v.lang.replace('_', '-') === u.lang);
-  if (voice) u.voice = voice;
-  u.rate = 1;
-  u.onend = async () => {
-    if (!R?.tts) return;
+  const token = (R.ttsToken = (R.ttsToken || 0) + 1);
+  const lang = (R.book.language || 'es').slice(0, 2).toLowerCase();
+  const voice = pickVoice(lang);
+  const parts = sentences(await R.engine.pageText());
+  speechSynthesis.cancel();
+  const speakOne = i => {
+    if (!R?.tts || token !== R.ttsToken) return;
+    if (i >= parts.length) { pageDone(); return; }
+    const u = new SpeechSynthesisUtterance(parts[i]);
+    if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = lang === 'es' ? 'es-ES' : lang;
+    u.rate = S.rate || 1; u.pitch = 1;
+    u.onend = () => speakOne(i + 1);
+    u.onerror = e => { if (e.error !== 'interrupted' && e.error !== 'canceled') speakOne(i + 1); };
+    speechSynthesis.speak(u);
+  };
+  const pageDone = async () => {
+    if (!R?.tts || token !== R.ttsToken) return;
     if (R.engine.atEnd()) { stopTts(); return; }
     R.ttsTurning = true; await R.engine.next(); R.ttsTurning = false;
-    setTimeout(speakPage, 250);
+    setTimeout(speakPage, 300);
   };
-  speechSynthesis.cancel();
-  speechSynthesis.speak(u);
+  speakOne(0);
 }
 function stopTts() {
   if (!R) return;
-  R.tts = false;
+  R.tts = false; R.ttsToken = (R.ttsToken || 0) + 1;
   try { speechSynthesis.cancel(); } catch {}
   const b = $('[data-x="tts"]', R.root); if (b) { b.innerHTML = icons.speaker; b.classList.remove('on'); }
 }
 function onManualTurn() { if (R?.tts && !R.ttsTurning) setTimeout(speakPage, 200); }
+
+async function voiceSheet() {
+  await waitVoices();
+  const lang = (R.book.language || 'es').slice(0, 2).toLowerCase();
+  const list = voicesFor(lang).sort((a, b) => voiceScore(b) - voiceScore(a));
+  const cur = pickVoice(lang);
+  const rates = [['Lenta', 0.85], ['Normal', 1], ['Rápida', 1.15]];
+  const s = sheet(`<button class="close-x" data-close>×</button><h3>Voz para leer en voz alta</h3>
+    <div class="sub">Las voces marcadas como «Mejorada» o «Premium» suenan mucho más naturales. Si no aparecen, descárgalas en Ajustes del iPad → Accesibilidad → Contenido leído → Voces → Español.</div>
+    <div class="row-opt"><span>Velocidad</span><span class="mini-seg">${rates.map(([n, v]) => `<button data-rate="${v}" class="${(S.rate || 1) === v ? 'on' : ''}">${n}</button>`).join('')}</span></div>
+    <div class="group fonts" style="max-height:320px">${list.map(v => `<div class="item"><button data-v="${esc(v.voiceURI)}" style="flex:1;text-align:left">${esc(v.name)} <small>${esc(v.lang)}</small></button><button data-try="${esc(v.voiceURI)}" style="color:var(--accent);margin:0 12px">Probar</button><span class="check">${cur && v.voiceURI === cur.voiceURI ? '✓' : ''}</span></div>`).join('') || '<div class="item"><small>No hay voces en español instaladas</small></div>'}</div>`);
+  const find = uri => list.find(v => v.voiceURI === uri);
+  $$('[data-try]', s.el).forEach(b => b.onclick = () => {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance('Aquel invierno el viento llegó antes que las cartas. ¿Te gusta cómo suena esta voz?');
+    const v = find(b.dataset.try); u.voice = v; u.lang = v.lang; u.rate = S.rate || 1; speechSynthesis.speak(u);
+  });
+  $$('[data-v]', s.el).forEach(b => b.onclick = async () => {
+    S.voice = b.dataset.v; await db.setSetting('reader', S);
+    $$('.check', s.el).forEach(c => c.textContent = ''); b.parentElement.querySelector('.check').textContent = '✓';
+    if (R.tts) speakPage();
+  });
+  $$('[data-rate]', s.el).forEach(b => b.onclick = async () => { S.rate = +b.dataset.rate; await db.setSetting('reader', S); $$('[data-rate]', s.el).forEach(x => x.classList.toggle('on', x === b)); });
+}
 
 /* ---------- Menú de selección y subrayados ---------- */
 let selMenu = null;
@@ -557,6 +623,25 @@ async function addHighlight(cfi, text, color, underline, extra = {}) {
   const a = { id: uid(), bookId: R.book.id, type: 'highlight', cfi, text, color, underline, note: '', createdAt: Date.now(), ...extra };
   await db.put('annotations', a); R.annos.push(a); R.engine.draw(a);
   return a;
+}
+
+/* Texto de un rango separando párrafos y títulos (para que la voz haga pausa entre ellos) */
+function rangeText(range) {
+  const doc = range.startContainer.ownerDocument;
+  const root = range.commonAncestorContainer.nodeType === 3 ? range.commonAncestorContainer.parentNode : range.commonAncestorContainer;
+  const tw = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let out = '', lastBlock = null;
+  while (tw.nextNode()) {
+    const n = tw.currentNode;
+    if (!range.intersectsNode(n)) continue;
+    let t = n.textContent;
+    if (n === range.endContainer) t = t.slice(0, range.endOffset);
+    if (n === range.startContainer) t = t.slice(range.startOffset);
+    const block = n.parentElement?.closest('p,li,h1,h2,h3,h4,h5,h6,blockquote,div');
+    if (block !== lastBlock && out) out += /^H\d$/.test(lastBlock?.tagName || '') ? '. ' : ' ';
+    out += t; lastBlock = block;
+  }
+  return out;
 }
 
 /* Palabra bajo el dedo */
@@ -836,9 +921,9 @@ async function epubEngine(blob) {
         if (s && e && s.startContainer.ownerDocument === e.startContainer.ownerDocument) {
           const r = s.startContainer.ownerDocument.createRange();
           r.setStart(s.startContainer, s.startOffset); r.setEnd(e.endContainer, e.endOffset);
-          return r.toString();
+          return rangeText(r);
         }
-        if (s) { const r = s.startContainer.ownerDocument.createRange(); r.setStart(s.startContainer, s.startOffset); r.setEndAfter(s.startContainer.ownerDocument.body.lastChild); return r.toString().slice(0, 4000); }
+        if (s) { const r = s.startContainer.ownerDocument.createRange(); r.setStart(s.startContainer, s.startOffset); r.setEndAfter(s.startContainer.ownerDocument.body.lastChild); return rangeText(r).slice(0, 4000); }
       } catch (e) { console.warn(e); }
       return '';
     },
