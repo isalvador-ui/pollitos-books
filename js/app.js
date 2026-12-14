@@ -1,5 +1,5 @@
 // Arranque de la aplicación y navegación entre pestañas.
-import { $, $$, toast } from './ui.js';
+import { $, $$, toast, setBarColor } from './ui.js';
 import { loadLibrary, setHooks, renderHome, renderLibrary, renderSearch, importFiles } from './library.js';
 import { openReader } from './reader.js';
 import { settingsSheet, restoreBackup, backupDue, createBackup, setBackupHook } from './backup.js';
@@ -35,7 +35,8 @@ async function init() {
   $$('#tabbar button').forEach(b => b.onclick = () => { if (tab === b.dataset.tab) views[tab].scrollTo({ top: 0, behavior: 'smooth' }); showTab(b.dataset.tab); });
   for (const id of ['#file-import', '#file-import-multi']) $(id).onchange = async e => { const f = [...e.target.files]; e.target.value = ''; await importFiles(f); };
   $('#file-restore').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await restoreBackup(f); };
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+  setBarColor();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (document.getElementById('reader').hidden) setBarColor(); render(); });
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').then(reg => {

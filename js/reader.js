@@ -1,6 +1,6 @@
 // Lector de EPUB y PDF con interfaz al estilo de Apple Books.
 import { db, uid } from './db.js';
-import { $, $$, h, esc, icons, sheet, toast, busy, promptSheet, today } from './ui.js';
+import { $, $$, h, esc, icons, sheet, toast, busy, promptSheet, today, setBarColor } from './ui.js';
 import { getBook, saveBook, finishedSheet, pdfjs } from './library.js';
 
 /* ---------- Temas y fuentes ---------- */
@@ -155,6 +155,7 @@ export async function closeReader() {
   hideSelMenu();
   R = null;
   r.root.hidden = true; r.root.innerHTML = '';
+  setBarColor();
   r.onClose && r.onClose();
 }
 
@@ -169,7 +170,7 @@ function applyChrome() {
   root.style.colorScheme = t.dark ? 'dark' : 'light';
   $('.dim', root).style.opacity = S.dim;
   const st = $('.stage', root); st.className = `stage pad-${S.margin}`;
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', t.bg);
+  setBarColor(t.bg);
 }
 
 function setChromeHidden(v) {

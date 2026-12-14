@@ -119,3 +119,11 @@ export function onLongPress(elm, fn) {
   elm.addEventListener('touchmove', cancel, { passive: true });
   elm.addEventListener('contextmenu', e => { e.preventDefault(); fn(e); });
 }
+
+/* Color de la barra de estado (hora, batería): igual al fondo visible, para que no haya franja ni difuminado */
+export function setBarColor(color) {
+  const c = color || (matchMedia('(prefers-color-scheme: dark)').matches ? '#000000' : '#ffffff');
+  document.getElementById('theme-color')?.setAttribute('content', c);
+  document.documentElement.style.background = c;
+  document.body.style.background = c;
+}
