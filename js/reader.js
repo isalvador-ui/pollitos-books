@@ -25,7 +25,7 @@ export const FONTS = {
 };
 export const HL_COLORS = { yellow: '#ffd60a', green: '#5bd75b', blue: '#64b5ff', pink: '#ff7eb6', purple: '#b38cff' };
 
-const DEFAULTS = { theme: 'original', font: 'original', size: 100, lh: 1.5, margin: 'm', justify: true, scroll: false, dim: 0 };
+const DEFAULTS = { theme: 'original', font: 'original', size: 100, lh: 1.5, margin: 'm', justify: true, scroll: false, dim: 0, pdfAdapt: true };
 let S = { ...DEFAULTS };
 
 function themeColors() {
@@ -321,7 +321,7 @@ function appearance() {
     <div class="row-opt"><span>☀︎</span><input type="range" min="0" max="0.6" step="0.02" value="${S.dim}" data-dim style="flex:1;margin:0 14px"><span style="font-size:20px">☼</span></div>
     ${isPdf ? '' : `<div class="stepper" style="margin:10px 0"><button data-size="-1" style="font-size:15px">A</button><button data-size="1" style="font-size:24px">A</button></div>`}
     <div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button data-theme="${k}" class="${S.theme === k ? 'on' : ''}" style="background:${t.bg};color:${t.fg}"><span class="aa" style="${t.bold ? 'font-weight:800' : ''}">Aa</span>${t.name}</button>`).join('')}</div>
-    ${isPdf ? '' : `
+    ${isPdf ? `<div class="group" style="padding:0 16px"><div class="row-opt"><span>Aplicar el tema al PDF<br><small class="subtle" style="font-size:13px">Las fotos se mantienen con sus colores</small></span><button class="switch ${S.pdfAdapt ? 'on' : ''}" data-sw="pdfAdapt"></button></div></div>` : `
     <div class="group" style="padding:0 16px">
       <div class="row-opt"><span>Fuente</span><button data-fonts style="color:var(--accent)">${FONTS[S.font].name} ›</button></div>
       <div class="row-opt"><span>Interlineado</span><span class="mini-seg">${lh.map(([n, v]) => `<button data-lh="${v}" class="${S.lh === v ? 'on' : ''}">${n}</button>`).join('')}</span></div>
@@ -338,7 +338,9 @@ function appearance() {
   $$('[data-mg]', s.el).forEach(b => b.onclick = () => { S.margin = b.dataset.mg; $$('[data-mg]', s.el).forEach(x => x.classList.toggle('on', x === b)); save(); });
   $$('[data-sw]', s.el).forEach(b => b.onclick = async () => {
     const k = b.dataset.sw; S[k] = !S[k]; b.classList.toggle('on', S[k]);
-    if (k === 'scroll') { await db.setSetting('reader', S); s.close(); await R.engine.rebuild(); } else save();
+    if (k === 'scroll') { await db.setSetting('reader', S); s.close(); await R.engine.rebuild(); }
+    else if (k === 'pdfAdapt') { await db.setSetting('reader', S); await R.engine.rebuild(); }
+    else save();
   });
   const fb = $('[data-fonts]', s.el);
   if (fb) fb.onclick = () => {
@@ -728,6 +730,7 @@ async function pdfEngine(blob) {
     if (renderTask) try { renderTask.cancel(); } catch {}
     renderTask = p.render({ canvasContext: canvas.getContext('2d'), viewport: p.getViewport({ scale: scale * dpr }) });
     try { await renderTask.promise; } catch {}
+    try { await recolor(p, p.getViewport({ scale: scale * dpr })); } catch (e) { console.warn(e); }
     // Capa de texto (permite seleccionar y marcar palabras)
     try { textLayer?.cancel(); } catch {}
     tl.innerHTML = ''; tl.style.setProperty('--scale-factor', scale);
@@ -744,6 +747,53 @@ async function pdfEngine(blob) {
     persistSoon();
     updateFooter('', `Página ${page} de ${n}`, R.book.progress);
     onManualTurn();
+  }
+
+  // Adaptar el PDF al tema (fondo oscuro, sepia…) sin tocar las fotos:
+  // el texto y el fondo toman los colores del tema; las imágenes se dejan como están.
+  async function imageRects(p, vpd) {
+    const O = lib.OPS, ops = await p.getOperatorList();
+    const mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+    let m = [1, 0, 0, 1, 0, 0]; const stack = [], rects = [];
+    const imgOps = new Set([O.paintImageXObject, O.paintInlineImageXObject, O.paintJpegXObject].filter(x => x != null));
+    for (let i = 0; i < ops.fnArray.length; i++) {
+      const fn = ops.fnArray[i], args = ops.argsArray[i];
+      if (fn === O.save) stack.push(m);
+      else if (fn === O.restore) m = stack.pop() || m;
+      else if (fn === O.transform) m = mul(m, args);
+      else if (fn === O.paintFormXObjectBegin) { stack.push(m); if (Array.isArray(args?.[0]) && args[0].length === 6) m = mul(m, args[0]); }
+      else if (fn === O.paintFormXObjectEnd) m = stack.pop() || m;
+      else if (imgOps.has(fn)) {
+        const t = mul(vpd.transform, m);
+        const pts = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => [t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5]]);
+        const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+        const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys)));
+        const x1 = Math.min(canvas.width, Math.ceil(Math.max(...xs))), y1 = Math.min(canvas.height, Math.ceil(Math.max(...ys)));
+        if (x1 - x0 > 8 && y1 - y0 > 8) rects.push([x0, y0, x1 - x0, y1 - y0]);
+      }
+    }
+    return rects;
+  }
+  async function recolor(p, vpd) {
+    const t = themeColors();
+    if (!S.pdfAdapt || (S.theme === 'original' && !t.dark)) return;
+    const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+    const [bg, fg] = [hex(t.bg), hex(t.fg)];
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const keep = (await imageRects(p, vpd)).map(([x, y, w, h]) => [x, y, ctx.getImageData(x, y, w, h)]);
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height), d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      const mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      if (mx - mn < 40) {               // gris/blanco/negro → colores del tema
+        const k = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        d[i] = bg[0] * k + fg[0] * (1 - k); d[i + 1] = bg[1] * k + fg[1] * (1 - k); d[i + 2] = bg[2] * k + fg[2] * (1 - k);
+      } else if (t.dark) {              // texto de color: se aclara manteniendo el tono
+        const sh = 255 - mx - mn; d[i] = r + sh; d[i + 1] = g + sh; d[i + 2] = b + sh;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    for (const [x, y, data] of keep) ctx.putImageData(data, x, y);
   }
 
   // Dibujo de subrayados y de la marca «dónde lo dejé» de la página actual
@@ -882,7 +932,7 @@ async function pdfEngine(blob) {
     draw: () => drawPage(), undraw: () => {}, refresh: () => drawPage(),
     drawPlace: () => drawPage(), undrawPlace: () => {},
     flashPlace: () => { const el = $('.pdf-place, .pdf-pin', hl); if (el) { el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); } },
-    applySettings: async () => {},
+    applySettings: async () => render(),
     rebuild: async () => render(),
     destroy: () => { window.removeEventListener('resize', onResize); document.removeEventListener('selectionchange', onSel); doc.destroy(); },
   };
